@@ -103,10 +103,10 @@ trap 'sudo losetup -d "$BASEDEV" 2>/dev/null || true' EXIT
 sleep 1
 # rootfs 分区 = 编号最大的分区 (ophub 布局: p1 boot, p2 rootfs)
 ROOTPART=$(ls "${BASEDEV}p"* | sort -V | tail -1)
-mkdir -p /mnt/base "$OUT/staging"
-sudo mount -o ro "$ROOTPART" /mnt/base
-sudo rsync -a --exclude '/boot/*' --exclude '/proc/*' --exclude '/sys/*' --exclude '/dev/*' --exclude '/run/*' /mnt/base/ "$OUT/staging/"
-sudo umount /mnt/base
+mkdir -p "$OUT/mnt" "$OUT/staging"
+sudo mount -o ro "$ROOTPART" $OUT/mnt
+sudo rsync -a --exclude '/boot/*' --exclude '/proc/*' --exclude '/sys/*' --exclude '/dev/*' --exclude '/run/*' $OUT/mnt/ "$OUT/staging/"
+sudo umount $OUT/mnt
 sudo losetup -d "$BASEDEV" || true
 
 echo "=== [5/6] 安装内核模块 + 固件 + fstab 适配 ==="
@@ -142,9 +142,9 @@ ROOTFS_IMG="$OUT/fnnas_j716f_rootfs.img"
 rm -f "$ROOTFS_IMG"
 truncate -s "${ROOTFS_SIZE:-8G}" "$ROOTFS_IMG"
 sudo mkfs.btrfs -f -L ROOTFS "$ROOTFS_IMG"
-sudo mount "$ROOTFS_IMG" /mnt/base
-sudo rsync -a "$OUT/staging/" /mnt/base/
-sudo umount /mnt/base
+sudo mount "$ROOTFS_IMG" $OUT/mnt
+sudo rsync -a "$OUT/staging/" $OUT/mnt/
+sudo umount $OUT/mnt
 zstd -3 -T0 -q --rm "$ROOTFS_IMG"
 
 ( cd "$OUT" && sha256sum fnnas-j716f-boot.img fnnas_j716f_rootfs.img.zst > SHA256SUMS )
