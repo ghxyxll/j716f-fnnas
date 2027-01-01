@@ -36,7 +36,8 @@ fi
 chmod 755 "$BB"
 for a in sh ash mount umount mknod mkdir ln cat echo ls grep sed sleep seq readlink \
          tar gzip gunzip zcat modprobe insmod switch_root chroot sync dd realpath basename \
-         dirname chmod cp mv rm find head tail cut awk test printf uname mkfifo mdev; do
+         dirname chmod cp mv rm find head tail cut awk test printf uname mkfifo mdev \
+         ifconfig dmesg; do
   ln -sf busybox "$INITFS/bin/$a"
 done
 ln -sf busybox "$INITFS/sbin/modprobe"

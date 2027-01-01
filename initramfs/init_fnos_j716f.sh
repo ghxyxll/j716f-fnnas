@@ -6,7 +6,28 @@
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
 ROOT=/mnt/fnnas
-kmark() { printf 'j716f-init: %s\n' "$1" > /dev/kmsg 2>/dev/null; }
+kmark() {
+  printf 'j716f-init: %s\n' "$1" > /dev/kmsg 2>/dev/null
+  printf 'j716f-init: %s\n' "$1" > /dev/ttyGS0 2>/dev/null
+}
+
+setup_gadget() {
+  G=/sys/kernel/config/usb_gadget/g1
+  mount -t configfs configfs /sys/kernel/config 2>/dev/null
+  if [ ! -d "$G" ]; then
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
+    echo 0x1d6b > "$G/idVendor"; echo 0x0104 > "$G/idProduct"
+    echo j716f > "$G/strings/0x409/serialnumber"
+    echo Lenovo > "$G/strings/0x409/manufacturer"
+    echo j716f-fnnas-rescue > "$G/strings/0x409/product"
+    echo "ACM+NCM" > "$G/configs/c.1/strings/0x409/configuration"
+    mkdir -p "$G/functions/acm.usb0" "$G/functions/ncm.usb0"
+    ln -s "$G/functions/acm.usb0" "$G/configs/c.1/acm.usb0" 2>/dev/null
+    ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/ncm.usb0" 2>/dev/null
+  fi
+  UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+  [ -n "$UDC" ] && echo "$UDC" > "$G/UDC" 2>/dev/null
+}
 
 mount -t proc proc /proc 2>/dev/null
 mount -t sysfs sysfs /sys 2>/dev/null
@@ -14,6 +35,13 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mkdir -p /dev/pts /dev/shm /tmp /run "$ROOT"
 mount -t devpts devpts /dev/pts 2>/dev/null
 kmark "fs-mounted"
+
+# 常驻观测通道: 无论进 fnOS 还是 rescue, 都保留 ACM 串口与 NCM 网卡
+# 屏幕坏时这是唯一的启动日志/访问入口; UDC 绑定在 chroot 后依然有效
+setup_gadget 2>/dev/null
+ifconfig usb0 172.16.30.1 netmask 255.255.255.128 up 2>/dev/null
+kmark "gadget-ready"
+dmesg > /dev/ttyGS0 2>/dev/null
 
 # btrfs 若为模块则加载: 模块已在构建期解到 /lib/modules/<KVER>/ (depmod 已跑), 直接 modprobe
 if [ ! -d /sys/fs/btrfs ]; then
@@ -35,30 +63,9 @@ else
   kmark "android-lun-unknown-skip"
 fi
 
-setup_gadget() {
-  G=/sys/kernel/config/usb_gadget/g1
-  mount -t configfs configfs /sys/kernel/config 2>/dev/null
-  if [ ! -d "$G" ]; then
-    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
-    echo 0x1d6b > "$G/idVendor"; echo 0x0104 > "$G/idProduct"
-    echo j716f > "$G/strings/0x409/serialnumber"
-    echo Lenovo > "$G/strings/0x409/manufacturer"
-    echo j716f-fnnas-rescue > "$G/strings/0x409/product"
-    echo "ACM+NCM" > "$G/configs/c.1/strings/0x409/configuration"
-    mkdir -p "$G/functions/acm.usb0" "$G/functions/ncm.usb0"
-    ln -s "$G/functions/acm.usb0" "$G/configs/c.1/acm.usb0" 2>/dev/null
-    ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/ncm.usb0" 2>/dev/null
-  fi
-  UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
-  [ -n "$UDC" ] && echo "$UDC" > "$G/UDC" 2>/dev/null
-}
-
 rescue() {
   echo "=== J716F fnnas init rescue: $1 ===" > /dev/tty0 2>/dev/null
   kmark "rescue: $1"
-  setup_gadget 2>/dev/null
-  # NCM 网卡配 IP, Windows 侧自动识别 172.16.30.x 链路本地网络
-  ifconfig usb0 172.16.30.1 netmask 255.255.255.128 up 2>/dev/null
   for t in /dev/ttyGS0 /dev/tty0; do
     [ -c "$t" ] && echo "=== RESCUE SHELL: $1 ===" > "$t" 2>/dev/null
   done
