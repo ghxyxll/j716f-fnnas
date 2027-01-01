@@ -80,41 +80,52 @@ modprobe usb_storage 2>/dev/null
 modprobe xhci_hcd 2>/dev/null
 kmark "usb-modules-loaded"
 
-probe() { # 只读试挂 btrfs, 成功则卸载并回显设备名
-  mount -t btrfs -o ro "$1" "$ROOT" 2>/dev/null || return 1
-  umount "$ROOT" 2>/dev/null
-  echo "$1"
+probe() { # 只读试挂, 回显 "<dev>:<fstype>"; ext4 优先(内核原生), btrfs 兼容旧镜像
+  for fs in ext4 btrfs; do
+    if mount -t "$fs" -o ro "$1" "$ROOT" 2>/dev/null; then
+      umount "$ROOT" 2>/dev/null
+      echo "$1:$fs"
+      return 0
+    fi
+  done
+  return 1
 }
 
-ROOTDEV=""
+ROOTINFO=""
 for try in $(seq 1 90); do
   for d in /sys/block/sd*; do
     [ -e "$d" ] || continue
     DEV="/dev/$(basename "$d")"
-    ROOTDEV=$(probe "$DEV") && break           # 整盘（USB 裸写方案）
+    ROOTINFO=$(probe "$DEV") && break           # 整盘（USB 裸写方案）
     # 分区: 从 sysfs 枚举 (sda1..sda19 等多位数也能覆盖, 通配符 ? 只匹配 1 位是坑)
     for P in "$DEV"[0-9]*; do
       [ -b "$P" ] || continue
-      ROOTDEV=$(probe "$P") && break
+      ROOTINFO=$(probe "$P") && break
     done
-    [ -n "$ROOTDEV" ] && break
+    [ -n "$ROOTINFO" ] && break
   done
-  [ -n "$ROOTDEV" ] && break
+  [ -n "$ROOTINFO" ] && break
   [ "$try" = "30" ] && kmark "root-scan-still-waiting"   # 30s 提示点
   sleep 1
 done
-[ -n "$ROOTDEV" ] || rescue "btrfs rootfs not found (no UFS fnnas_root partition / no USB rootfs disk)"
-kmark "rootdev=$ROOTDEV"
+[ -n "$ROOTINFO" ] || rescue "rootfs not found (no ext4/btrfs root on UFS or USB)"
+ROOTDEV="${ROOTINFO%:*}"
+FSTYPE="${ROOTINFO##*:}"
+kmark "rootdev=$ROOTDEV fstype=$FSTYPE"
 
 OK=0
-for opts in "rw,compress=zstd:1" "rw,compress=zstd:1,subvol=@" "rw,compress=zstd:1,subvol=@root"; do
-  if mount -t btrfs -o "$opts" "$ROOTDEV" "$ROOT" 2>/dev/null; then
+case "$FSTYPE" in
+  btrfs) OPTS="rw,compress=zstd:1 rw,compress=zstd:1,subvol=@ rw,compress=zstd:1,subvol=@root" ;;
+  *)     OPTS="rw,noatime" ;;
+esac
+for opts in $OPTS; do
+  if mount -t "$FSTYPE" -o "$opts" "$ROOTDEV" "$ROOT" 2>/dev/null; then
     [ -x "$ROOT/lib/systemd/systemd" ] || [ -L "$ROOT/sbin/init" ] || { umount "$ROOT" 2>/dev/null; continue; }
     OK=1; kmark "mount-opts=$opts"
     break
   fi
 done
-[ "$OK" = "1" ] || rescue "cannot mount fnnas_root btrfs ($ROOTDEV)"
+[ "$OK" = "1" ] || rescue "cannot mount root $FSTYPE ($ROOTDEV)"
 kmark "root-mounted"
 
 [ -x "$ROOT/lib/systemd/systemd" ] || [ -L "$ROOT/sbin/init" ] || rescue "/sbin/init missing"

@@ -9,7 +9,7 @@ KERNEL_TAG="${KERNEL_TAG:-kernel-m10-20261108}"
 KB="https://github.com/wanfanggreat/j716f-mainline-kernel/releases/download/${KERNEL_TAG}"
 AVB_SALT="69d8f902460dbab8c79910cdc1338652cc31dee7ca004e13e740b0d0b3ce18aa"
 BOOT_PART_SIZE=100663296   # boot_a = 0x6000000
-CMDLINE="console=ttyMSM1,14745600n8 clk_ignore_unused pd_ignore_unused root=PARTLABEL=fnnas_root rootfstype=btrfs rootwait rw"
+CMDLINE="console=ttyMSM1,14745600n8 clk_ignore_unused pd_ignore_unused root=PARTLABEL=fnnas_root rootfstype=ext4 rootwait rw"
 
 echo "=== [1/3] 下载内核预编译产物 ==="
 for f in Image sm8250-lenovo-j716f.dtb modules-phase-m10.tar.gz module-meta.txt; do
