@@ -15,8 +15,14 @@ mkdir -p /dev/pts /dev/shm /tmp /run "$ROOT"
 mount -t devpts devpts /dev/pts 2>/dev/null
 kmark "fs-mounted"
 
-# btrfs 若为模块则加载 (fnnas-j716f.config 已置 =y, 此处兜底)
-[ -d /sys/fs/btrfs ] || { modprobe btrfs 2>/dev/null; kmark "modprobe-btrfs"; }
+# btrfs 若为模块则加载: 先解包 initramfs 内嵌的内核模块包, 再 modprobe
+if [ ! -d /sys/fs/btrfs ]; then
+  for tarball in /modules/*.tar.gz; do
+    [ -f "$tarball" ] && tar xzf "$tarball" -C / 2>/dev/null
+  done
+  # 模块包解到 /lib/modules/<ver>/, modprobe 即可找到 btrfs
+  modprobe btrfs 2>/dev/null; kmark "modprobe-btrfs"
+fi
 
 # 隐藏 Android 二级 LUN: 板测时将 ANDROID_LUN 块名标定后写入 /etc/j716f-lun
 # (K40 上是 sde; J716F 的二级 LUN 块名待确认, 未标定时跳过, 仅日志提醒)
@@ -81,9 +87,12 @@ done
 kmark "rootdev=$ROOTDEV"
 
 OK=0
-for try in 1 2 3 4 5 6 7 8 9 10; do
-  if mount -t btrfs -o rw,compress=zstd:1 "$ROOTDEV" "$ROOT" 2>/dev/null; then OK=1; break; fi
-  sleep 1
+for opts in "rw,compress=zstd:1" "rw,compress=zstd:1,subvol=@" "rw,compress=zstd:1,subvol=@root"; do
+  if mount -t btrfs -o "$opts" "$ROOTDEV" "$ROOT" 2>/dev/null; then
+    [ -x "$ROOT/lib/systemd/systemd" ] || [ -L "$ROOT/sbin/init" ] || { umount "$ROOT" 2>/dev/null; continue; }
+    OK=1; kmark "mount-opts=$opts"
+    break
+  fi
 done
 [ "$OK" = "1" ] || rescue "cannot mount fnnas_root btrfs ($ROOTDEV)"
 kmark "root-mounted"

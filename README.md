@@ -23,12 +23,20 @@ repos/                       调研克隆（K40-fnOS / ophub-fnnas / j716f-u-boo
 work/                        调研中间产物（DTS、phase-m10.config、U-Boot 文档重排版）
 ```
 
-## 快速路径
+## 基线版本（baseline-v0，当前主线）
 
-1. Linux 构建机：`build-kernel-j716f.sh --src repos/j716f-kernel --out out/kbuild`
-2. `build-initramfs.sh`（需 aarch64 静态 busybox）
-3. `make-kernel-pkg-j716f.sh --out out/kbuild --initramfs out/initramfs.img --ver 7.3.1-j716f-1 --rootfs-uuid <rootfs制作后输出>`
-4. `make-rootfs-j716f.sh --base fnos_arm_*.img --fnnas repos/fnnas --kpkg build-pkg/j716f-pkg-* --fw <固件>`
-5. 板端：`docs/02-分区与安装.md`（9008 救砖确认后执行）
+**直启方案**（借鉴 K40-fnOS 已验证模式，不依赖 U-Boot）：boot_a 放主线内核
+boot image（M10 预编译 Image + DTB + busybox initramfs），initramfs 找
+`PARTLABEL=fnnas_root`（btrfs）挂根进 fnOS。
 
-所有板级操作**待板测**；构建脚本已通过语法检查，实际构建需 Linux 环境。
+- 构建入口：GitHub Actions `build-baseline-j716f`（workflow_dispatch，全部在
+  CI 内完成——下载 M10 内核 Release 产物 + fnnas 基底镜像 + 固件，产出
+  `fnnas-j716f-boot.img` 与 `fnnas_j716f_rootfs.img.zst`）
+- 刷入步骤：`docs/04-基线刷入指南.md`（TWRP 分区 + dd rootfs + fastbootd 刷 boot_a）
+- 回退：恢复 stock boot_a；9008 为最终救砖
+
+## U-Boot 链（后续升级路径）
+
+作者 wanguanggreat 的 U-Boot 启动链（c4a7d730ddb 已板测通过）为升级方向：
+boot_a 放 U-Boot → GPT `linux_root` 分区 ext4 → current/previous 版本化内核。
+步骤见 `docs/02-分区与安装.md`，内核配置增量见 `build/fnnas-j716f.config`。
