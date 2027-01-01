@@ -38,13 +38,13 @@ sudo mount -o loop rootfs-ext4.img /mnt/ext4
 
 echo "=== [4/6] 复制内容并适配 fstab ==="
 sudo cp -a /mnt/btrfs/. /mnt/ext4/
-if [ -f /mnt/ext4/etc/fstab ]; then
-  sudo sed -i 's#^PARTLABEL=fnnas_root.*#PARTLABEL=fnnas_root  /  ext4  noatime  0 1#' /mnt/ext4/etc/fstab
-  # 若原本没有根行则补一条
-  grep -q '^PARTLABEL=fnnas_root' /mnt/ext4/etc/fstab || \
-    echo 'PARTLABEL=fnnas_root  /  ext4  noatime  0 1' | sudo tee -a /mnt/ext4/etc/fstab >/dev/null
-  echo "--- fstab ---"; cat /mnt/ext4/etc/fstab
-fi
+# 重写 fstab: 原 v0.1 btrfs 镜像的 /boot UUID 与重复 / 条目在 J716F 上不存在,
+# 会导致 systemd 等待 90s 超时进入 emergency.target, 所有 trim_* 服务(含 nginx)不启动。
+# 根分区由内核 cmdline root=/dev/sda18 挂载, fstab 只保留 tmpfs。
+sudo cp -a /mnt/ext4/etc/fstab /mnt/ext4/etc/fstab.j716f.orig 2>/dev/null || true
+printf '# J716F fnOS: root 由 cmdline 挂载 (/dev/sda18 ext4)\ntmpfs /tmp tmpfs defaults,nosuid 0 0\n' | \
+  sudo tee /mnt/ext4/etc/fstab >/dev/null
+echo "--- fstab ---"; cat /mnt/ext4/etc/fstab
 sudo umount /mnt/ext4
 sudo umount /mnt/btrfs
 rm -f rootfs-btrfs.img
