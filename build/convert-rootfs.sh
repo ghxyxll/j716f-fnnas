@@ -4,7 +4,8 @@
 #       /proc/filesystems 只有 ext2/3/4 squashfs vfat, 也没有 btrfs.ko 模块。
 set -euo pipefail
 
-OUT="$PWD/out"
+REPO="$PWD"
+OUT="$REPO/out"
 mkdir -p "$OUT"
 cd "$OUT"
 
@@ -60,6 +61,98 @@ fi
 # 本镜像固定 24GiB 作为系统空间, 剩余 userdata 留给 fnOS 数据分区, 因此禁止任何自动扩容。
 sudo rm -f /mnt/ext4/etc/systemd/system/basic.target.wants/resize-rootfs.service
 sudo rm -f /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-expand-rootfs.service
+
+# 隐藏高通 UFS 固件 LUN (sdb..sdf): fnOS resmon_service 通过 sysfs_devname_is_hidden 跳过
+# /sys/block/<dev>/hidden=1 的设备; 本内核该属性只读, 故用 SCSI device/delete 热移除固件 LUN,
+# 这样硬盘页只显示 sda (24GiB 系统 + 84GiB 存储空间), 不再出现 sde 的 60 个固件分区
+# 和外置挂载。固件分区必须保留在 GPT 中(ABL/modem/DSP 依赖), 只是不暴露给 fnOS。
+sudo mkdir -p /mnt/ext4/usr/local/bin
+sudo tee /mnt/ext4/usr/local/bin/j716f-hide-fw-luns.sh >/dev/null <<'EOF'
+#!/bin/sh
+# UFS 固件 LUN 不是数据盘, 其中 sde 是 2GB boot LUN (含 boot_a/b、vbmeta、dtbo 等 60 个分区)
+for m in /vol00/*; do
+    [ -d "$m" ] || continue
+    dev=$(findmnt -n -o SOURCE "$m" 2>/dev/null) || continue
+    case "$dev" in /dev/sd[b-f]*) umount -l "$m" 2>/dev/null || true;; esac
+done
+for d in sdb sdc sdd sde sdf; do
+    # 内核 7.3.1 的 /sys/block/<dev>/hidden 为只读(0444), 改为热删除 SCSI LUN 设备:
+    # GPT 分区与固件数据保持不变, 只是不向 fnOS resmon 暴露固件 LUN
+    [ -e "/sys/block/$d/device/delete" ] || continue
+    echo 1 > "/sys/block/$d/device/delete" 2>/dev/null || true
+done
+EOF
+sudo chmod 755 /mnt/ext4/usr/local/bin/j716f-hide-fw-luns.sh
+sudo tee /mnt/ext4/etc/systemd/system/j716f-hide-fw-luns.service >/dev/null <<'EOF'
+[Unit]
+Description=Hide Qualcomm UFS firmware LUNs from fnOS disk scanner
+After=systemd-udev-settle.service
+Before=extdev_service.service resmon_service.service trim_init.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/j716f-hide-fw-luns.sh
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo mkdir -p /mnt/ext4/etc/systemd/system/multi-user.target.wants
+sudo ln -sf ../j716f-hide-fw-luns.service \
+  /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-hide-fw-luns.service
+
+# TF 卡自动挂载固化: 内核已启用 CONFIG_MMC_SDHCI_MSM / MMC_BLOCK, 枚举出 /dev/mmcblk*p1 后
+# 自动挂到 fnOS 外置存储目录 /vol00/tfcard (vfat/exfat/ext4/ntfs)
+sudo tee /mnt/ext4/usr/local/bin/j716f-mount-tf.sh >/dev/null <<'EOF'
+#!/bin/sh
+dev="/dev/$1"
+[ -b "$dev" ] || exit 0
+mountpoint -q /vol00/tfcard && exit 0
+fs=$(blkid -o value -s TYPE "$dev" 2>/dev/null)
+[ -n "$fs" ] || exit 0
+case "$fs" in
+  vfat|exfat|ext4|ext3|ext2|ntfs|fuseblk) ;;
+  *) exit 0 ;;
+esac
+mkdir -p /vol00/tfcard
+opts="noatime,nodiratime"
+case "$fs" in vfat|exfat) opts="$opts,utf8=1,iocharset=utf8";; esac
+case "$fs" in ntfs|fuseblk) opts="$opts,uid=0,gid=0";; esac
+mount -t "$fs" -o "$opts" "$dev" /vol00/tfcard
+EOF
+sudo chmod 755 /mnt/ext4/usr/local/bin/j716f-mount-tf.sh
+sudo mkdir -p /mnt/ext4/etc/udev/rules.d
+sudo tee /mnt/ext4/etc/udev/rules.d/99-j716f-tfcard.rules >/dev/null <<'EOF'
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]p1", RUN+="/usr/local/bin/j716f-mount-tf.sh %k"
+EOF
+sudo tee /mnt/ext4/etc/systemd/system/j716f-tfcard-mount.service >/dev/null <<'EOF'
+[Unit]
+Description=Mount TF card first partition on J716F
+After=systemd-udev-settle.service
+Before=extdev_service.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for p in /dev/mmcblk*p1; do [ -b "$p" ] && /usr/local/bin/j716f-mount-tf.sh "${p#/dev/}"; done'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo ln -sf ../j716f-tfcard-mount.service \
+  /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-tfcard-mount.service
+
+# 固化 QC 固件到 rootfs (/usr/lib/firmware), 与 boot initramfs 内那份保持一致:
+# 上游 a650_sqe.fw / a650_gmu.bin / a650_zap.mbn + 原厂板级 adsp/cdsp/venus.mbn
+FW="$REPO/device/firmware"
+if [ -d "$FW/j716f" ]; then
+  sudo mkdir -p /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F
+  sudo cp -a "$FW/upstream/qcom/." /mnt/ext4/usr/lib/firmware/qcom/
+  sudo cp -a "$FW/j716f/." /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F/
+  sudo cp "$FW/upstream/qcom/sm8250/a650_zap.mbn" \
+    /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn
+  echo "rootfs 固件: $(sudo find /mnt/ext4/usr/lib/firmware/qcom -type f | wc -l) 个文件"
+fi
 sudo umount /mnt/ext4
 sudo umount /mnt/btrfs
 rm -f rootfs-btrfs.img

@@ -63,6 +63,19 @@ tar xzf "$OUT/modules-phase-m10.tar.gz" -C "$MODDIR"
 rm -f "$MODDIR"/module-meta.txt "$MODDIR"/module-manifest.sha256
 depmod -b "$INITFS" "$KVER"
 
+# 固化 QC 固件到 initramfs: GPU/DSP/Venus platform driver 在 rootfs 挂载前 probe,
+# 固件必须随 boot.img 一起提供, 否则 request_firmware 失败后不会自动重试。
+FW_LOCAL="$PWD/device/firmware"
+if [ -d "$FW_LOCAL/j716f" ]; then
+  mkdir -p "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F"
+  cp -a "$FW_LOCAL/upstream/qcom/." "$INITFS/lib/firmware/qcom/"
+  cp -a "$FW_LOCAL/j716f/." "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F/"
+  # DTB zap-shader 声明板级路径 qcom/sm8250/LENOVO/J716F/a650_zap.mbn
+  cp "$FW_LOCAL/upstream/qcom/sm8250/a650_zap.mbn" \
+    "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn"
+  echo "initramfs 固件: $(find "$INITFS/lib/firmware" -type f | wc -l) 个文件"
+fi
+
 cp "$PWD/initramfs/init_fnos_j716f.sh" "$INITFS/init"
 sed -i 's/\r$//' "$INITFS/init"
 chmod 755 "$INITFS/init"
