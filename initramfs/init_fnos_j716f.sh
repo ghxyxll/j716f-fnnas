@@ -167,5 +167,33 @@ mount -t tmpfs tmpfs "$ROOT/tmp" 2>/dev/null
 # 后台 shell 在 exec chroot 后由 PID 1 收养, 不依赖 rootfs 是否安装 agetty
 chroot "$ROOT" /bin/sh -c 'while true; do /bin/sh -i < /dev/ttyGS0 > /dev/ttyGS0 2>&1; sleep 1; done' &
 kmark "serial-shell-started"
+
+# 双保险 1: 向 rootfs 注入 systemd unit, 由 systemd 自己托管 ttyGS0 串口 shell
+# (initramfs 后台进程可能被 systemd 启动期的 devtmpfs/udev 重置打断)
+mkdir -p "$ROOT/etc/systemd/system/multi-user.target.wants"
+cat > "$ROOT/etc/systemd/system/j716f-serial-shell.service" <<'EOF'
+[Unit]
+Description=J716F ttyGS0 serial shell
+After=systemd-udev-settle.service
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'while true; do /bin/sh -i < /dev/ttyGS0 > /dev/ttyGS0 2>&1; sleep 1; done'
+Restart=always
+[Install]
+WantedBy=multi-user.target
+EOF
+ln -sf /etc/systemd/system/j716f-serial-shell.service \
+  "$ROOT/etc/systemd/system/multi-user.target.wants/j716f-serial-shell.service" 2>/dev/null
+
+# 双保险 2: NCM 网络 telnetd (169.254.1.1:23), 登录即 chroot 进 fnOS
+# telnetd 进程自身未被 chroot, 仍可见 initramfs 的 /mnt/fnnas 挂载点
+cat > /sbin/j716f-telnet-shell <<'EOF'
+#!/bin/sh
+exec chroot /mnt/fnnas /bin/sh
+EOF
+chmod 755 /sbin/j716f-telnet-shell
+telnetd -p 23 -l /sbin/j716f-telnet-shell 2>/dev/null
+kmark "telnetd-started"
+
 kmark "exec-init"
 exec chroot "$ROOT" /sbin/init
