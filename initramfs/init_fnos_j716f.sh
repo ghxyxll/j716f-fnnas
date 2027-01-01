@@ -34,8 +34,10 @@ setup_gadget() {
     sleep 1
   done
   if [ -n "$NETDEV" ]; then
-    ifconfig "$NETDEV" 172.16.30.1 netmask 255.255.255.128 up 2>/dev/null
-    kmark "gadget-ready:netdev=$NETDEV ip=172.16.30.1"
+    # 用链路本地 169.254.1.1/16: Windows 主机侧 DHCP 无服务器时会自动 APIPA 169.254.x.x,
+    # 无需管理员权限改主机 IP, 也不依赖设备侧跑 DHCP 服务
+    ifconfig "$NETDEV" 169.254.1.1 netmask 255.255.0.0 up 2>/dev/null
+    kmark "gadget-ready:netdev=$NETDEV ip=169.254.1.1"
   else
     kmark "gadget-ready:no-netdev"
   fi
