@@ -15,12 +15,8 @@ mkdir -p /dev/pts /dev/shm /tmp /run "$ROOT"
 mount -t devpts devpts /dev/pts 2>/dev/null
 kmark "fs-mounted"
 
-# btrfs 若为模块则加载: 先解包 initramfs 内嵌的内核模块包, 再 modprobe
+# btrfs 若为模块则加载: 模块已在构建期解到 /lib/modules/<KVER>/ (depmod 已跑), 直接 modprobe
 if [ ! -d /sys/fs/btrfs ]; then
-  for tarball in /modules/*.tar.gz; do
-    [ -f "$tarball" ] && tar xzf "$tarball" -C / 2>/dev/null
-  done
-  # 模块包解到 /lib/modules/<ver>/, modprobe 即可找到 btrfs
   modprobe btrfs 2>/dev/null; kmark "modprobe-btrfs"
 fi
 

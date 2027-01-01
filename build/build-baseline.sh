@@ -18,18 +18,22 @@ BOOT_PART_SIZE=100663296   # boot_a = 0x6000000
 CMDLINE="console=ttyMSM1,14745600n8 clk_ignore_unused pd_ignore_unused root=PARTLABEL=fnnas_root rootfstype=btrfs rootwait rw"
 
 echo "=== [1/6] 下载内核 M10 预编译产物 ==="
-for f in Image sm8250-lenovo-j716f.dtb modules-phase-m10.tar.gz; do
+for f in Image sm8250-lenovo-j716f.dtb modules-phase-m10.tar.gz module-meta.txt; do
   [ -s "$OUT/$f" ] || curl -fL --retry 3 "$KB/$f" -o "$OUT/$f"
 done
+# 内核版本取自 module-meta.txt (作者构建元数据), 实测 7.3.1-sm8250
+KVER=$(grep -m1 '^kernel=' "$OUT/module-meta.txt" | cut -d= -f2)
+[ -n "$KVER" ] || KVER=7.3.1-sm8250
+echo "内核版本: $KVER"
 
 echo "=== [2/6] 组装 initramfs (busybox aarch64 static + init + 内核模块) ==="
 INITFS="$OUT/initfs"
 rm -rf "$INITFS"
 mkdir -p "$INITFS"/{bin,sbin,dev,proc,sys,tmp,run,mnt/fnnas,etc,modules}
 
-# aarch64 静态 busybox: busybox.net 预编译, 失败则用 Debian arm64 busybox-static
+# aarch64 静态 busybox: busybox.net 官方预编译, 失败则用 Debian arm64 busybox-static
 BB="$INITFS/bin/busybox"
-if ! curl -fL --retry 3 "https://busybox.net/downloads/binaries/1.35.0-aarch64-linux-musl/busybox" -o "$BB"; then
+if ! curl -fL --retry 3 "https://busybox.net/downloads/binaries/busybox-aarch64" -o "$BB"; then
   echo "busybox.net 下载失败, 回退 Debian busybox-static"
   DEBURL="http://ftp.debian.org/debian/pool/main/b/busybox/"
   DEB=$(curl -fsSL "$DEBURL" | grep -oP 'busybox-static_[^"]*_arm64\.deb' | sort -V | tail -1)
@@ -46,8 +50,13 @@ done
 ln -sf busybox "$INITFS/sbin/modprobe"
 ln -sf busybox "$INITFS/sbin/mdev"
 
-# 内核模块包嵌入 initramfs (提供 btrfs.ko 等启动期模块)
-cp "$OUT/modules-phase-m10.tar.gz" "$INITFS/modules/"
+# 启动期模块 (btrfs 等): 原始模块包为 ./kernel/ 布局, 解到标准 lib/modules/$KVER/ 后
+# depmod 生成 modules.dep, busybox modprobe 即可在 initramfs 内直接加载
+MODDIR="$INITFS/lib/modules/$KVER"
+mkdir -p "$MODDIR"
+tar xzf "$OUT/modules-phase-m10.tar.gz" -C "$MODDIR"
+rm -f "$MODDIR"/module-meta.txt "$MODDIR"/module-manifest.sha256
+depmod -b "$INITFS" "$KVER"
 
 # init 脚本 (仓库 initramfs/init_fnos_j716f.sh)
 cp "$PWD/initramfs/init_fnos_j716f.sh" "$INITFS/init"
@@ -69,12 +78,15 @@ python3 "$MB" --header_version 2 --pagesize 4096 --base 0 \
   --kernel "$OUT/Image" \
   --dtb "$OUT/sm8250-lenovo-j716f.dtb" \
   --ramdisk "$OUT/initramfs.img" \
-  --output "$OUT/fnnas-j716f-boot.img"
+  --output "$OUT/boot.img"
 # AVB footer: 未签名(NONE), 固定 salt, 尺寸对齐 boot_a
-python3 "$AVB" add_hash_footer --image "$OUT/fnnas-j716f-boot.img" \
+# 注意: verify_image 内部按 image_dir/分区名(boot.img) 重开文件做哈希校验,
+#       因此打包/加 footer/校验全程用 boot.img, 校验通过后改为交付名
+python3 "$AVB" add_hash_footer --image "$OUT/boot.img" \
   --partition_name boot --partition_size "$BOOT_PART_SIZE" \
   --hash_algorithm sha256 --salt "$AVB_SALT" --algorithm NONE
-python3 "$AVB" verify_image --image "$OUT/fnnas-j716f-boot.img"
+( cd "$OUT" && python3 "$AVB" verify_image --image boot.img )
+mv "$OUT/boot.img" "$OUT/fnnas-j716f-boot.img"
 ls -lh "$OUT/fnnas-j716f-boot.img"
 
 echo "=== [4/6] 下载 fnnas 基底镜像并提取 rootfs ==="
@@ -98,10 +110,10 @@ sudo umount /mnt/base
 sudo losetup -d "$BASEDEV" || true
 
 echo "=== [5/6] 安装内核模块 + 固件 + fstab 适配 ==="
-# 模块: 与 M10 Image vermagic 一致
-sudo tar xf "$OUT/modules-phase-m10.tar.gz" -C "$OUT/staging"
-KVER=$(ls "$OUT/staging/lib/modules" | head -1)
-echo "内核版本: $KVER"
+# 模块: 与 M10 Image vermagic 一致 (KVER 来自 module-meta.txt)
+sudo mkdir -p "$OUT/staging/lib/modules/$KVER"
+sudo tar xf "$OUT/modules-phase-m10.tar.gz" -C "$OUT/staging/lib/modules/$KVER"
+sudo rm -f "$OUT/staging/lib/modules/$KVER"/module-meta.txt "$OUT/staging/lib/modules/$KVER"/module-manifest.sha256
 sudo depmod -b "$OUT/staging" "$KVER"
 
 # 固件: kernel.org linux-firmware 提取 ath11k(QCA6390→WCN6855) + qca(BT)
