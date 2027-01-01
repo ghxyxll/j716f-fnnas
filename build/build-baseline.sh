@@ -117,10 +117,17 @@ sudo rm -f "$OUT/staging/lib/modules/$KVER"/module-meta.txt "$OUT/staging/lib/mo
 sudo depmod -b "$OUT/staging" "$KVER"
 
 # 固件: kernel.org linux-firmware 提取 ath11k(QCA6390→WCN6855) + qca(BT)
-FW_VER="20250926"
+# 路径为 /pub/linux/kernel/firmware/ (无 software 段); 版本动态解析, 解析失败用已知版本兜底
+FW_VER="${FW_VER:-}"
+if [ -z "$FW_VER" ]; then
+  FW_VER=$(curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/firmware/" 2>/dev/null \
+    | grep -oP 'linux-firmware-\K[0-9]{8}(?=\.tar\.xz)' | sort -V | tail -1 || true)
+fi
+[ -n "$FW_VER" ] || FW_VER=20251125
+echo "固件版本: $FW_VER"
 if [ ! -s "$OUT/linux-firmware.tar.xz" ]; then
-  curl -fL --retry 3 "https://cdn.kernel.org/pub/linux/kernel/software/firmware/linux-firmware-${FW_VER}.tar.xz" -o "$OUT/linux-firmware.tar.xz" \
-    || curl -fL --retry 3 "https://mirrors.tuna.tsinghua.edu.cn/kernel/firmware/linux-firmware-${FW_VER}.tar.xz" -o "$OUT/linux-firmware.tar.xz"
+  curl -fL --retry 3 "https://cdn.kernel.org/pub/linux/kernel/firmware/linux-firmware-${FW_VER}.tar.xz" -o "$OUT/linux-firmware.tar.xz" \
+    || curl -fL --retry 3 "https://mirror.iscas.ac.cn/kernel/firmware/linux-firmware-${FW_VER}.tar.xz" -o "$OUT/linux-firmware.tar.xz"
 fi
 tar tf "$OUT/linux-firmware.tar.xz" | head -1 >/dev/null  # 校验完整性
 sudo tar xf "$OUT/linux-firmware.tar.xz" -C "$OUT" --strip-components=1 \
