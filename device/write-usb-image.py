@@ -10,11 +10,20 @@
 目标盘编号, 整盘写入后移动硬盘上原有数据不可恢复。
 """
 import argparse
+import ctypes
 import os
+import subprocess
 import sys
 import time
 
 CHUNK = 4 * 1024 * 1024  # 4 MiB
+
+
+def ps_run(cmd):
+    """静默执行 PowerShell 命令, 返回是否成功。"""
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
+                       capture_output=True, text=True)
+    return r.returncode == 0
 
 
 def list_disks():
@@ -29,6 +38,50 @@ def target_path(disk):
     if os.name == "nt":
         return f"\\\\.\\PhysicalDrive{disk}"
     return f"/dev/{disk}"
+
+
+INVALID_HANDLE = ctypes.c_void_p(-1).value  # 0xFFFFFFFFFFFFFFFF
+
+
+def _make_k32():
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = ctypes.c_void_p
+    k32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong,
+                                ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+                                ctypes.c_void_p]
+    k32.WriteFile.restype = ctypes.c_int
+    k32.WriteFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_ulong,
+                              ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p]
+    k32.FlushFileBuffers.argtypes = [ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    return k32
+
+
+def _try_open(k32, tgt):
+    return k32.CreateFileW(tgt, 0x40000000, 0x1 | 0x2,  # GENERIC_WRITE, share R|W
+                           None, 0x3, 0, None)          # OPEN_EXISTING
+
+
+def win_open_raw(tgt, disk):
+    """Windows: 以 FILE_SHARE_READ|WRITE 共享模式打开物理磁盘句柄。
+    打开失败时自动把磁盘脱机(释放卷句柄)后重试。"""
+    k32 = _make_k32()
+    h = _try_open(k32, tgt)
+    if h is None or h == INVALID_HANDLE:
+        err = ctypes.get_last_error()
+        if err == 5:
+            sys.exit("拒绝访问: 请务必以管理员身份运行 PowerShell。")
+        print(f"直接打开失败 (WinError {err}, 卷可能被占用), 自动将磁盘脱机后重试...")
+        ps_run(f"Set-Disk -Number {disk} -IsOffline $true")
+        time.sleep(1.5)
+        h = _try_open(k32, tgt)
+        if h is None or h == INVALID_HANDLE:
+            err = ctypes.get_last_error()
+            ps_run(f"Set-Disk -Number {disk} -IsOffline $false")
+            sys.exit(f"打开 {tgt} 失败, WinError {err} (已将磁盘重新联机)。")
+        print("脱机后打开成功。")
+        return h, k32, True
+    return h, k32, False
 
 
 def main():
@@ -61,22 +114,44 @@ def main():
     if confirm != str(args.disk):
         sys.exit("编号不一致, 已中止。")
 
-    flags = os.O_WRONLY | os.O_BINARY if os.name == "nt" else os.O_WRONLY
-    with open(args.image, "rb") as src, open(tgt, "wb", buffering=0) as dst:
-        # 打开前防止 Windows 句柄缓存问题: 写零触发对齐
-        written = 0
-        t0 = time.time()
-        while True:
-            buf = src.read(CHUNK)
-            if not buf:
-                break
-            dst.write(buf)
-            written += len(buf)
-            pct = written * 100 // img_size
-            speed = written / max(time.time() - t0, 0.1) / 1024**2
-            print(f"\r写入 {pct:3d}%  {written / 1024**3:6.2f} GiB  {speed:5.1f} MiB/s", end="")
-        dst.flush()
-        os.fsync(dst.fileno())
+    t0 = time.time()
+    written = 0
+    was_offlined = False
+    with open(args.image, "rb") as src:
+        if os.name == "nt":
+            handle, k32, was_offlined = win_open_raw(tgt, args.disk)
+            read = src.read(CHUNK)
+            while read:
+                to_write = ctypes.c_ulong(0)
+                if not k32.WriteFile(handle, read, len(read),
+                                     ctypes.byref(to_write), None):
+                    err = ctypes.get_last_error()
+                    sys.exit(f"写入失败 WinError {err} (写到 {written} 字节处)")
+                written += to_write.value
+                pct = written * 100 // img_size
+                speed = written / max(time.time() - t0, 0.1) / 1024**2
+                print(f"\r写入 {pct:3d}%  {written / 1024**3:6.2f} GiB  "
+                      f"{speed:5.1f} MiB/s", end="")
+                read = src.read(CHUNK)
+            k32.FlushFileBuffers(handle)
+            k32.CloseHandle(handle)
+            if was_offlined:
+                print("磁盘重新联机...")
+                ps_run(f"Set-Disk -Number {args.disk} -IsOffline $false")
+        else:
+            with open(tgt, "wb", buffering=0) as dst:
+                while True:
+                    read = src.read(CHUNK)
+                    if not read:
+                        break
+                    dst.write(read)
+                    written += len(read)
+                    pct = written * 100 // img_size
+                    speed = written / max(time.time() - t0, 0.1) / 1024**2
+                    print(f"\r写入 {pct:3d}%  {written / 1024**3:6.2f} GiB  "
+                          f"{speed:5.1f} MiB/s", end="")
+                dst.flush()
+                os.fsync(dst.fileno())
     print("\n完成。USB 盘可以拔出并接到平板上了。")
 
 
