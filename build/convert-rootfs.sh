@@ -45,6 +45,24 @@ sudo cp -a /mnt/ext4/etc/fstab /mnt/ext4/etc/fstab.j716f.orig 2>/dev/null || tru
 printf '# J716F fnOS: root 由 cmdline 挂载 (/dev/sda18 ext4)\ntmpfs /tmp tmpfs defaults,nosuid 0 0\n' | \
   sudo tee /mnt/ext4/etc/fstab >/dev/null
 echo "--- fstab ---"; cat /mnt/ext4/etc/fstab
+# 禁用 fnnas-tf 的 resize-rootfs.service: 其默认 rootfs_limit_gib=16 会调用 parted resizepart
+# 将 J716F 的 108G userdata 分区缩到 16GiB, 且 /dev/console 不存在时还会 STDIN 失败。
+# 改为只在线扩 ext4 文件系统(不动 GPT 分区表), 与分区实际大小对齐。
+sudo rm -f /mnt/ext4/etc/systemd/system/basic.target.wants/resize-rootfs.service
+sudo mkdir -p /mnt/ext4/etc/systemd/system/multi-user.target.wants
+sudo tee /mnt/ext4/etc/systemd/system/j716f-expand-rootfs.service >/dev/null <<'EOF'
+[Unit]
+Description=J716F online expand rootfs ext4 to partition size
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'resize2fs $(findmnt -n -o SOURCE /)'
+TimeoutStartSec=6min
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo ln -sf /etc/systemd/system/j716f-expand-rootfs.service \
+  /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-expand-rootfs.service
 sudo umount /mnt/ext4
 sudo umount /mnt/btrfs
 rm -f rootfs-btrfs.img
