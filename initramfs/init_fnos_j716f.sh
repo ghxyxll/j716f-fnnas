@@ -70,16 +70,37 @@ rescue() {
   done
 }
 
-# 找 ROOTFS: PARTLABEL=fnnas_root (btrfs), 30x0.5s 重试
+# 找 ROOTFS: 扫描所有块设备试挂 btrfs（无 udev，/dev/disk/by-* 链接不可用）
+# 覆盖: UFS LUN 分区（9008 重分区方案）+ USB 整盘（镜像裸写 USB 盘）+ USB 分区
+# USB 硬盘需枚举 + 旋转就绪, 等待窗口 90s
+modprobe uas 2>/dev/null
+modprobe usb_storage 2>/dev/null
+modprobe xhci_hcd 2>/dev/null
+kmark "usb-modules-loaded"
+
+probe() { # 只读试挂 btrfs, 成功则卸载并回显设备名
+  mount -t btrfs -o ro "$1" "$ROOT" 2>/dev/null || return 1
+  umount "$ROOT" 2>/dev/null
+  echo "$1"
+}
+
 ROOTDEV=""
-for try in $(seq 1 30); do
-  if [ -b /dev/disk/by-partlabel/fnnas_root ]; then
-    ROOTDEV=$(readlink -f /dev/disk/by-partlabel/fnnas_root 2>/dev/null)
-    [ -b "$ROOTDEV" ] && break
-  fi
-  sleep 0.5
+for try in $(seq 1 90); do
+  for d in /sys/block/sd*; do
+    [ -e "$d" ] || continue
+    DEV="/dev/$(basename "$d")"
+    ROOTDEV=$(probe "$DEV") && break           # 整盘（USB 裸写方案）
+    for P in "$DEV"?; do                        # 该盘分区（UFS/USB 分区方案）
+      [ -b "$P" ] || continue
+      ROOTDEV=$(probe "$P") && break
+    done
+    [ -n "$ROOTDEV" ] && break
+  done
+  [ -n "$ROOTDEV" ] && break
+  [ "$try" = "30" ] && kmark "root-scan-still-waiting"   # 30s 提示点
+  sleep 1
 done
-[ -n "$ROOTDEV" ] || rescue "fnnas_root partition not found"
+[ -n "$ROOTDEV" ] || rescue "btrfs rootfs not found (no UFS fnnas_root partition / no USB rootfs disk)"
 kmark "rootdev=$ROOTDEV"
 
 OK=0

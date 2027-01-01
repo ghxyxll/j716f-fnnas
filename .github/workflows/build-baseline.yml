@@ -14,8 +14,12 @@ on:
         default: 'fnnas_rockchip_3132'
         required: false
       make_release:
-        description: '构建成功后创建 release baseline-v0'
+        description: '构建成功后创建 release'
         default: 'true'
+        required: false
+      release_tag:
+        description: 'Release tag 名'
+        default: 'baseline-v0.1-usbroot'
         required: false
 
 jobs:
@@ -54,15 +58,16 @@ jobs:
         if: ${{ inputs.make_release != 'false' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: baseline-v0
-          name: J716F FnNAS baseline-v0
+          tag_name: ${{ inputs.release_tag || 'baseline-v0.1-usbroot' }}
+          name: J716F FnNAS ${{ inputs.release_tag || 'baseline-v0.1-usbroot' }}
           body: |
             J716F 基线版本（直启方案, 借鉴 K40-fnOS 模式）:
-            - `fnnas-j716f-boot.img`: 刷入 boot_a（ABL fastbootd）。主线内核 M10 + initramfs + AVB footer
-            - `fnnas_j716f_rootfs.img.zst`: 解压后写入 PARTLABEL=fnnas_root 分区
-            - 分区要求: fnnas_root ≥24G btrfs 由镜像自带, fnos_vol 留空建池
+            - `fnnas-j716f-boot.img`: 刷入 boot_a（ABL fastbootd / 9008）。主线内核 M10 + initramfs + AVB footer
+            - `fnnas_j716f_rootfs.img.zst`: **USB 盘方案（推荐首刷）** 解压后裸写整个移动硬盘（无需分区表）,
+              插 USB-C 扩展坞; initramfs 自动扫描 USB 存储上的 btrfs
+            - 备选 UFS 方案: 解压镜像写入 GPT 分区 fnnas_root（PARTLABEL）
             - 刷入步骤见 docs/04-基线刷入指南.md
-            - 全部板级操作待板测; 救砖: stock boot_a 恢复 / 9008
+            - 救砖: stock boot_a 恢复 / 9008; v0.1 修复: 无 udev 时 by-partlabel 失效, 改为全盘扫描
           files: |
             out/fnnas-j716f-boot.img
             out/fnnas_j716f_rootfs.img.zst
