@@ -45,6 +45,16 @@ sudo cp -a /mnt/ext4/etc/fstab /mnt/ext4/etc/fstab.j716f.orig 2>/dev/null || tru
 printf '# J716F fnOS: root 由 cmdline 挂载 (/dev/sda18 ext4)\ntmpfs /tmp tmpfs defaults,nosuid 0 0\n' | \
   sudo tee /mnt/ext4/etc/fstab >/dev/null
 echo "--- fstab ---"; cat /mnt/ext4/etc/fstab
+# 离线内置 iw (Wi-Fi 调试工具, rootfs 原本只有 wpa_supplicant/nmcli 没有 iw)
+IW_DEB=$(curl -fsSL "http://ftp.debian.org/debian/pool/main/i/iw/" | \
+  grep -oP 'iw_[0-9][^"]*_arm64\.deb' | sort -V | tail -1)
+if [ -n "$IW_DEB" ]; then
+  curl -fL "http://ftp.debian.org/debian/pool/main/i/iw/$IW_DEB" -o /tmp/iw.deb
+  dpkg-deb -x /tmp/iw.deb /tmp/iw-x
+  sudo cp -a /tmp/iw-x/usr/sbin/iw /mnt/ext4/usr/sbin/iw
+  sudo chmod 755 /mnt/ext4/usr/sbin/iw
+  echo "内置 iw: $IW_DEB"
+fi
 # 禁用 fnnas-tf 的 resize-rootfs.service: 其默认 rootfs_limit_gib=16 会调用 parted resizepart
 # 将 J716F 的 108G userdata 分区缩到 16GiB, 且 /dev/console 不存在时还会 STDIN 失败。
 # 改为只在线扩 ext4 文件系统(不动 GPT 分区表), 与分区实际大小对齐。
