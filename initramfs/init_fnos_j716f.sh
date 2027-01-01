@@ -80,12 +80,15 @@ modprobe usb_storage 2>/dev/null
 modprobe xhci_hcd 2>/dev/null
 kmark "usb-modules-loaded"
 
-probe() { # 只读试挂, 回显 "<dev>:<fstype>"; ext4 优先(内核原生), btrfs 兼容旧镜像
+probe() { # 只读试挂, 回显 "<dev>:<fstype>"; 必须含 init 才算 rootfs (跳过 Android 小 ext4 分区)
   for fs in ext4 btrfs; do
     if mount -t "$fs" -o ro "$1" "$ROOT" 2>/dev/null; then
+      if [ -x "$ROOT/lib/systemd/systemd" ] || [ -x "$ROOT/sbin/init" ] || [ -L "$ROOT/sbin/init" ]; then
+        umount "$ROOT" 2>/dev/null
+        echo "$1:$fs"
+        return 0
+      fi
       umount "$ROOT" 2>/dev/null
-      echo "$1:$fs"
-      return 0
     fi
   done
   return 1
