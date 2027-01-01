@@ -27,10 +27,7 @@ jobs:
       - name: 安装构建依赖
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            cpio zstd btrfs-progs rsync e2fsprogs \
-            mkbootimg avbtool || \
-            sudo apt-get install -y -qq cpio zstd btrfs-progs rsync e2fsprogs
+          sudo apt-get install -y -qq cpio zstd btrfs-progs rsync e2fsprogs
 
       - name: 构建基线镜像
         env:

@@ -58,12 +58,10 @@ chmod 755 "$INITFS/init"
 ( cd "$INITFS" && find . -print0 | cpio --null -o -H newc --owner=0:0 2>/dev/null | zstd -3 -T0 -q ) > "$OUT/initramfs.img"
 
 echo "=== [3/6] 打包 Android boot image v2 + AVB footer ==="
-python3 -c "import avbtool" 2>/dev/null || true
-if ! command -v mkbootimg >/dev/null 2>&1; then
-  sudo apt-get update -qq && sudo apt-get install -y -qq mkbootimg avbtool \
-    || pip install --quiet mkbootimg avbtool
-fi
-mkbootimg --header_version 2 --pagesize 4096 --base 0 \
+# mkbootimg/avbtool: 仓库内置 AOSP 脚本 (LineageOS 镜像, 本机已端到端验证), 不依赖 apt/pip
+MB="$PWD/build/tools/mkbootimg.py"
+AVB="$PWD/build/tools/avbtool.py"
+python3 "$MB" --header_version 2 --pagesize 4096 --base 0 \
   --kernel_offset 0x8000 --ramdisk_offset 0x1000000 \
   --second_offset 0 --tags_offset 0x100 --dtb_offset 0x1f00000 \
   --board "" \
@@ -73,9 +71,10 @@ mkbootimg --header_version 2 --pagesize 4096 --base 0 \
   --ramdisk "$OUT/initramfs.img" \
   --output "$OUT/fnnas-j716f-boot.img"
 # AVB footer: 未签名(NONE), 固定 salt, 尺寸对齐 boot_a
-avbtool add_hash_footer --image "$OUT/fnnas-j716f-boot.img" \
+python3 "$AVB" add_hash_footer --image "$OUT/fnnas-j716f-boot.img" \
   --partition_name boot --partition_size "$BOOT_PART_SIZE" \
   --hash_algorithm sha256 --salt "$AVB_SALT" --algorithm NONE
+python3 "$AVB" verify_image --image "$OUT/fnnas-j716f-boot.img"
 ls -lh "$OUT/fnnas-j716f-boot.img"
 
 echo "=== [4/6] 下载 fnnas 基底镜像并提取 rootfs ==="
