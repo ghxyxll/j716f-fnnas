@@ -1,0 +1,37 @@
+name: build-boot
+description: 只构建 boot.img (内核+initramfs+AVB footer), 用于 initramfs 快速迭代
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_tag:
+        description: '内核 Release tag (wanfanggreat/j716f-mainline-kernel)'
+        required: false
+        default: 'kernel-m10-20261108'
+
+permissions:
+  contents: write
+
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    env:
+      KERNEL_TAG: ${{ inputs.kernel_tag || 'kernel-m10-20261108' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl tar cpio zstd gzip python3
+
+      - name: 构建 boot.img
+        run: bash build/build-boot.sh
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-img
+          path: |
+            out/fnnas-j716f-boot.img
+            out/SHA256SUMS

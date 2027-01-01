@@ -57,6 +57,8 @@ rescue() {
   echo "=== J716F fnnas init rescue: $1 ===" > /dev/tty0 2>/dev/null
   kmark "rescue: $1"
   setup_gadget 2>/dev/null
+  # NCM 网卡配 IP, Windows 侧自动识别 172.16.30.x 链路本地网络
+  ifconfig usb0 172.16.30.1 netmask 255.255.255.128 up 2>/dev/null
   for t in /dev/ttyGS0 /dev/tty0; do
     [ -c "$t" ] && echo "=== RESCUE SHELL: $1 ===" > "$t" 2>/dev/null
   done
@@ -90,7 +92,8 @@ for try in $(seq 1 90); do
     [ -e "$d" ] || continue
     DEV="/dev/$(basename "$d")"
     ROOTDEV=$(probe "$DEV") && break           # 整盘（USB 裸写方案）
-    for P in "$DEV"?; do                        # 该盘分区（UFS/USB 分区方案）
+    # 分区: 从 sysfs 枚举 (sda1..sda19 等多位数也能覆盖, 通配符 ? 只匹配 1 位是坑)
+    for P in "$DEV"[0-9]*; do
       [ -b "$P" ] || continue
       ROOTDEV=$(probe "$P") && break
     done
