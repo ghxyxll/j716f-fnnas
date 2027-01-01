@@ -42,17 +42,18 @@ jobs:
             grep -q "^${opt}$" .config || { echo "FAIL: $opt 未启用" >&2; exit 1; }
           done
 
-      - name: 编译 Image
+      - name: 编译 Image 与 dev 分支 DTB
         run: |
           cd kernel-src
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
-          ls -lh arch/arm64/boot/Image
-          sha256sum arch/arm64/boot/Image
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image dtbs
+          ls -lh arch/arm64/boot/Image arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb
+          sha256sum arch/arm64/boot/Image arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb
 
-      - name: 打包 boot.img (新内核 + GPU/DSP/Venus 固件 initramfs)
+      - name: 打包 boot.img (dev 内核/DTB + GPU/DSP/Venus 固件 initramfs)
         run: |
           mkdir -p out
           cp kernel-src/arch/arm64/boot/Image out/Image
+          cp kernel-src/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb out/sm8250-lenovo-j716f.dtb
           bash build/build-boot.sh
 
       - name: 上传 boot 与配置
@@ -63,5 +64,6 @@ jobs:
             out/fnnas-j716f-boot.img
             out/SHA256SUMS
             kernel-src/arch/arm64/boot/Image
+            kernel-src/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb
             kernel-src/.config
             kernel-head.txt
