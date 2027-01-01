@@ -25,14 +25,28 @@ rm -rf "$INITFS"
 mkdir -p "$INITFS"/{bin,sbin,dev/pts,proc,sys,tmp,run,mnt/fnnas,etc,modules}
 
 BB="$INITFS/bin/busybox"
-if ! curl -fL --retry 3 "https://busybox.net/downloads/binaries/busybox-aarch64" -o "$BB"; then
-  echo "busybox.net 下载失败, 回退 Debian busybox-static"
-  DEBURL="http://ftp.debian.org/debian/pool/main/b/busybox/"
-  DEB=$(curl -fsSL "$DEBURL" | grep -oP 'busybox-static_[^"]*_arm64\.deb' | sort -V | tail -1)
-  curl -fL "$DEBURL/$DEB" -o /tmp/busybox-static.deb
-  dpkg-deb -x /tmp/busybox-static.deb /tmp/busybox-x
-  find /tmp/busybox-x -name 'busybox' -type f -exec cp {} "$BB" \;
+BB_LOCAL="$PWD/build/tools/busybox-aarch64"
+valid_bb() {
+  [ -s "$1" ] || return 1
+  [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || return 1
+  [ "$(stat -c %s "$1")" -gt 500000 ] || return 1
+}
+# 优先用仓库内已验证的 aarch64 ELF; busybox.net 曾返回 16B 的 BUSYBOXDIR 片段导致 init 崩溃
+if valid_bb "$BB_LOCAL"; then
+  echo "使用仓库内置 busybox: $(stat -c %s "$BB_LOCAL") B"
+  cp "$BB_LOCAL" "$BB"
+else
+  curl -fL --retry 3 "https://busybox.net/downloads/binaries/busybox-aarch64" -o "$BB" || true
+  if ! valid_bb "$BB"; then
+    echo "busybox.net 下载无效, 回退 Debian busybox-static"
+    DEBURL="http://ftp.debian.org/debian/pool/main/b/busybox/"
+    DEB=$(curl -fsSL "$DEBURL" | grep -oP 'busybox-static_[^"]*_arm64\.deb' | sort -V | tail -1)
+    curl -fL "$DEBURL/$DEB" -o /tmp/busybox-static.deb
+    dpkg-deb -x /tmp/busybox-static.deb /tmp/busybox-x
+    find /tmp/busybox-x -name 'busybox' -type f -exec cp {} "$BB" \;
+  fi
 fi
+valid_bb "$BB" || { echo "FATAL: busybox 不是有效 aarch64 ELF"; exit 1; }
 chmod 755 "$BB"
 for a in sh ash mount umount mknod mkdir ln cat echo ls grep sed sleep seq readlink \
          tar gzip gunzip zcat modprobe insmod switch_root chroot sync dd realpath basename \
