@@ -27,6 +27,18 @@ setup_gadget() {
   fi
   UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
   [ -n "$UDC" ] && echo "$UDC" > "$G/UDC" 2>/dev/null
+  # NCM netdev 在 UDC 绑定后需等主机枚举完成才创建; 立刻 ifconfig 会静默失败
+  for i in $(seq 1 15); do
+    NETDEV=$(ls /sys/class/net 2>/dev/null | grep -v '^lo$' | head -1)
+    [ -n "$NETDEV" ] && break
+    sleep 1
+  done
+  if [ -n "$NETDEV" ]; then
+    ifconfig "$NETDEV" 172.16.30.1 netmask 255.255.255.128 up 2>/dev/null
+    kmark "gadget-ready:netdev=$NETDEV ip=172.16.30.1"
+  else
+    kmark "gadget-ready:no-netdev"
+  fi
 }
 
 mount -t proc proc /proc 2>/dev/null
@@ -39,8 +51,6 @@ kmark "fs-mounted"
 # 常驻观测通道: 无论进 fnOS 还是 rescue, 都保留 ACM 串口与 NCM 网卡
 # 屏幕坏时这是唯一的启动日志/访问入口; UDC 绑定在 chroot 后依然有效
 setup_gadget 2>/dev/null
-ifconfig usb0 172.16.30.1 netmask 255.255.255.128 up 2>/dev/null
-kmark "gadget-ready"
 dmesg > /dev/ttyGS0 2>/dev/null
 
 # btrfs 若为模块则加载: 模块已在构建期解到 /lib/modules/<KVER>/ (depmod 已跑), 直接 modprobe
