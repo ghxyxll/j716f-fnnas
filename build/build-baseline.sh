@@ -132,7 +132,7 @@ if [ ! -s "$OUT/linux-firmware.tar.xz" ]; then
   curl -fL --retry 3 "https://cdn.kernel.org/pub/linux/kernel/firmware/linux-firmware-${FW_VER}.tar.xz" -o "$OUT/linux-firmware.tar.xz" \
     || curl -fL --retry 3 "https://mirror.iscas.ac.cn/kernel/firmware/linux-firmware-${FW_VER}.tar.xz" -o "$OUT/linux-firmware.tar.xz"
 fi
-tar tf "$OUT/linux-firmware.tar.xz" | head -1 >/dev/null  # 校验完整性
+xz -t "$OUT/linux-firmware.tar.xz" && echo "固件包完整性 OK"  # xz 流校验(避免 tar|head 的 SIGPIPE 假失败)
 sudo tar xf "$OUT/linux-firmware.tar.xz" -C "$OUT" --strip-components=1 \
   "linux-firmware-${FW_VER}/ath11k" "linux-firmware-${FW_VER}/qca"
 sudo mkdir -p "$OUT/staging/usr/lib/firmware"
