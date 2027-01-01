@@ -1,0 +1,105 @@
+#!/bin/sh
+# J716F fnnas initramfs init — 借鉴 K40 init_fnos_generic.sh, 适配 J716F 分区布局
+# 流程: 隐藏 Android 二级 LUN → 找 PARTLABEL=fnnas_root (btrfs) → 挂载 → chroot fnOS
+# 失败 → USB gadget (ACM+NCM) + tty0 救援 shell
+# 验证状态: 逻辑就绪; rescue gadget 与 Android LUN 块名待板测
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+ROOT=/mnt/fnnas
+kmark() { printf 'j716f-init: %s\n' "$1" > /dev/kmsg 2>/dev/null; }
+
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm /tmp /run "$ROOT"
+mount -t devpts devpts /dev/pts 2>/dev/null
+kmark "fs-mounted"
+
+# btrfs 若为模块则加载 (fnnas-j716f.config 已置 =y, 此处兜底)
+[ -d /sys/fs/btrfs ] || { modprobe btrfs 2>/dev/null; kmark "modprobe-btrfs"; }
+
+# 隐藏 Android 二级 LUN: 板测时将 ANDROID_LUN 块名标定后写入 /etc/j716f-lun
+# (K40 上是 sde; J716F 的二级 LUN 块名待确认, 未标定时跳过, 仅日志提醒)
+ANDROID_LUN="$(cat /etc/j716f-lun 2>/dev/null || true)"
+if [ -n "$ANDROID_LUN" ] && [ -e "/sys/block/$ANDROID_LUN/device/delete" ]; then
+  echo 1 > "/sys/block/$ANDROID_LUN/device/delete" 2>/dev/null
+  sleep 0.3
+  if [ -e "/sys/block/$ANDROID_LUN" ]; then
+    kmark "android-lun-hide-failed"
+  else
+    kmark "android-lun-hidden:$ANDROID_LUN"
+  fi
+else
+  kmark "android-lun-unknown-skip"
+fi
+
+setup_gadget() {
+  G=/sys/kernel/config/usb_gadget/g1
+  mount -t configfs configfs /sys/kernel/config 2>/dev/null
+  if [ ! -d "$G" ]; then
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
+    echo 0x1d6b > "$G/idVendor"; echo 0x0104 > "$G/idProduct"
+    echo j716f > "$G/strings/0x409/serialnumber"
+    echo Lenovo > "$G/strings/0x409/manufacturer"
+    echo j716f-fnnas-rescue > "$G/strings/0x409/product"
+    echo "ACM+NCM" > "$G/configs/c.1/strings/0x409/configuration"
+    mkdir -p "$G/functions/acm.usb0" "$G/functions/ncm.usb0"
+    ln -s "$G/functions/acm.usb0" "$G/configs/c.1/acm.usb0" 2>/dev/null
+    ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/ncm.usb0" 2>/dev/null
+  fi
+  UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+  [ -n "$UDC" ] && echo "$UDC" > "$G/UDC" 2>/dev/null
+}
+
+rescue() {
+  echo "=== J716F fnnas init rescue: $1 ===" > /dev/tty0 2>/dev/null
+  kmark "rescue: $1"
+  setup_gadget 2>/dev/null
+  for t in /dev/ttyGS0 /dev/tty0; do
+    [ -c "$t" ] && echo "=== RESCUE SHELL: $1 ===" > "$t" 2>/dev/null
+  done
+  while true; do
+    if [ -c /dev/ttyGS0 ]; then
+      sh -i < /dev/ttyGS0 > /dev/ttyGS0 2>&1
+    else
+      sh -i < /dev/tty0 > /dev/tty0 2>&1
+    fi
+    sleep 1
+  done
+}
+
+# 找 ROOTFS: PARTLABEL=fnnas_root (btrfs), 30x0.5s 重试
+ROOTDEV=""
+for try in $(seq 1 30); do
+  if [ -b /dev/disk/by-partlabel/fnnas_root ]; then
+    ROOTDEV=$(readlink -f /dev/disk/by-partlabel/fnnas_root 2>/dev/null)
+    [ -b "$ROOTDEV" ] && break
+  fi
+  sleep 0.5
+done
+[ -n "$ROOTDEV" ] || rescue "fnnas_root partition not found"
+kmark "rootdev=$ROOTDEV"
+
+OK=0
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  if mount -t btrfs -o rw,compress=zstd:1 "$ROOTDEV" "$ROOT" 2>/dev/null; then OK=1; break; fi
+  sleep 1
+done
+[ "$OK" = "1" ] || rescue "cannot mount fnnas_root btrfs ($ROOTDEV)"
+kmark "root-mounted"
+
+[ -x "$ROOT/lib/systemd/systemd" ] || [ -L "$ROOT/sbin/init" ] || rescue "/sbin/init missing"
+kmark "fnos-root-ready"
+
+# systemd mount namespace 需要: 根设为独立挂载点
+mount --bind "$ROOT" "$ROOT" 2>/dev/null
+mount --make-rprivate "$ROOT" 2>/dev/null
+mount --bind /dev "$ROOT/dev" 2>/dev/null
+mount --bind /dev/pts "$ROOT/dev/pts" 2>/dev/null
+mount --bind /proc "$ROOT/proc" 2>/dev/null
+mount --bind /sys "$ROOT/sys" 2>/dev/null
+mkdir -p "$ROOT/run" "$ROOT/tmp"
+mount -t tmpfs tmpfs "$ROOT/run" 2>/dev/null
+mount -t tmpfs tmpfs "$ROOT/tmp" 2>/dev/null
+kmark "exec-init"
+exec chroot "$ROOT" /sbin/init

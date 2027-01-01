@@ -1,0 +1,9 @@
+repos/
+work/
+out/
+build-pkg/
+.workbuddy/
+*.img
+*.tar
+*.tar.gz
+__pycache__/

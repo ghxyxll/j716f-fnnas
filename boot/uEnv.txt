@@ -1,0 +1,6 @@
+# J716F U-Boot uEnv.txt 模板 — 构建时替换 @ROOTFS_UUID@ / @BOOT_UUID@
+# U-Boot preboot: ext4load ${j716f_rootdev} ${loadaddr} /boot/j716f/uEnv.txt; env import
+# 注意: U-Boot 环境无默认 root=, 本文件丢失/UUID 错误将无法挂根
+bootargs=root=UUID=@ROOTFS_UUID@ rootfstype=btrfs rootflags=compress=zstd:1 rw rootwait console=ttyMSM0,115200n8 quiet
+bootmenu_delay=10
+bootmenu_default=0
