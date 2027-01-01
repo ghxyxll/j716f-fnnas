@@ -31,6 +31,7 @@ USED=$(sudo du -s --block-size=1M /mnt/btrfs | cut -f1)
 SIZE=$(( USED + 1536 ))
 [ "$SIZE" -lt 4096 ] && SIZE=4096
 echo "内容 ${USED} MiB -> ext4 镜像 ${SIZE} MiB"
+echo $(( SIZE * 1024 * 1024 )) > ROOTFS_SIZE
 truncate -s "${SIZE}M" rootfs-ext4.img
 mkfs.ext4 -q -F -L ROOTFS rootfs-ext4.img
 sudo mount -o loop rootfs-ext4.img /mnt/ext4

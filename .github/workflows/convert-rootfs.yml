@@ -40,12 +40,12 @@ jobs:
 
       - name: 发布 Release
         run: |
+          FILES="out/fnnas_j716f_rootfs_ext4.img.zst out/SHA256SUMS"
+          [ -f out/ROOTFS_SIZE ] && FILES="$FILES out/ROOTFS_SIZE"
           if gh release view baseline-v0.2-ext4 >/dev/null 2>&1; then
-            gh release upload baseline-v0.2-ext4 \
-              out/fnnas_j716f_rootfs_ext4.img.zst out/SHA256SUMS out/ROOTFS_SIZE --clobber
+            gh release upload baseline-v0.2-ext4 $FILES --clobber
           else
-            gh release create baseline-v0.2-ext4 \
-              out/fnnas_j716f_rootfs_ext4.img.zst out/SHA256SUMS out/ROOTFS_SIZE \
+            gh release create baseline-v0.2-ext4 $FILES \
               --title "baseline-v0.2-ext4 (ext4 rootfs)" \
               --notes "J716F 主线内核无 CONFIG_BTRFS_FS, 将 v0.1 的 btrfs rootfs 原样转成 ext4 (卷标 ROOTFS, fstab 已改 ext4)。配合 build-boot 产出的 v3 boot.img 使用。"
           fi
