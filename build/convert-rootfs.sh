@@ -28,9 +28,9 @@ echo "根内容:"; sudo ls /mnt/btrfs | head -30
 
 echo "=== [3/6] 生成 ext4 镜像 ==="
 USED=$(sudo du -s --block-size=1M /mnt/btrfs | cut -f1)
-SIZE=$(( USED + 1536 ))
-[ "$SIZE" -lt 4096 ] && SIZE=4096
-echo "内容 ${USED} MiB -> ext4 镜像 ${SIZE} MiB"
+# J716F 系统空间固定 24GiB: 剩余 UFS userdata (~84GiB) 留给 fnOS 存储池/数据分区
+SIZE=24576
+echo "内容 ${USED} MiB -> ext4 镜像 ${SIZE} MiB (固定 24GiB)"
 echo $(( SIZE * 1024 * 1024 )) > ROOTFS_SIZE
 truncate -s "${SIZE}M" rootfs-ext4.img
 mkfs.ext4 -q -F -L ROOTFS rootfs-ext4.img
@@ -57,22 +57,9 @@ if [ -n "$IW_DEB" ]; then
 fi
 # 禁用 fnnas-tf 的 resize-rootfs.service: 其默认 rootfs_limit_gib=16 会调用 parted resizepart
 # 将 J716F 的 108G userdata 分区缩到 16GiB, 且 /dev/console 不存在时还会 STDIN 失败。
-# 改为只在线扩 ext4 文件系统(不动 GPT 分区表), 与分区实际大小对齐。
+# 本镜像固定 24GiB 作为系统空间, 剩余 userdata 留给 fnOS 数据分区, 因此禁止任何自动扩容。
 sudo rm -f /mnt/ext4/etc/systemd/system/basic.target.wants/resize-rootfs.service
-sudo mkdir -p /mnt/ext4/etc/systemd/system/multi-user.target.wants
-sudo tee /mnt/ext4/etc/systemd/system/j716f-expand-rootfs.service >/dev/null <<'EOF'
-[Unit]
-Description=J716F online expand rootfs ext4 to partition size
-After=local-fs.target
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c 'resize2fs $(findmnt -n -o SOURCE /)'
-TimeoutStartSec=6min
-[Install]
-WantedBy=multi-user.target
-EOF
-sudo ln -sf /etc/systemd/system/j716f-expand-rootfs.service \
-  /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-expand-rootfs.service
+sudo rm -f /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-expand-rootfs.service
 sudo umount /mnt/ext4
 sudo umount /mnt/btrfs
 rm -f rootfs-btrfs.img
