@@ -163,5 +163,9 @@ mount --bind /sys "$ROOT/sys" 2>/dev/null
 mkdir -p "$ROOT/run" "$ROOT/tmp"
 mount -t tmpfs tmpfs "$ROOT/run" 2>/dev/null
 mount -t tmpfs tmpfs "$ROOT/tmp" 2>/dev/null
+# 常驻串口登录入口: 屏幕坏时经 COM15 (ttyGS0) 直接操作 fnOS
+# 后台 shell 在 exec chroot 后由 PID 1 收养, 不依赖 rootfs 是否安装 agetty
+chroot "$ROOT" /bin/sh -c 'while true; do /bin/sh -i < /dev/ttyGS0 > /dev/ttyGS0 2>&1; sleep 1; done' &
+kmark "serial-shell-started"
 kmark "exec-init"
 exec chroot "$ROOT" /sbin/init
