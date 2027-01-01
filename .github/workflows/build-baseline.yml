@@ -33,6 +33,7 @@ jobs:
         env:
           KERNEL_TAG: ${{ inputs.kernel_tag || 'kernel-m10-20261108' }}
           FNNAS_TAG: ${{ inputs.fnnas_tag || 'fnnas_rockchip_3132' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           chmod +x build/build-baseline.sh
           ./build/build-baseline.sh

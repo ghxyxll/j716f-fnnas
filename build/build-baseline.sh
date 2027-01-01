@@ -92,7 +92,10 @@ ls -lh "$OUT/fnnas-j716f-boot.img"
 echo "=== [4/6] 下载 fnnas 基底镜像并提取 rootfs ==="
 FNNAS_TAG="${FNNAS_TAG:-fnnas_rockchip_3132}"
 # 选一个 rockchip 板镜像 (rootfs 内容通用, 板级启动件全部弃用)
-ASSET=$(curl -fsSL "https://api.github.com/repos/ophub/fnnas/releases/tags/${FNNAS_TAG}" \
+# GH_TOKEN 认证避免 Actions runner 共享 IP 的匿名 API 限流(403)
+GH_AUTH=()
+[ -n "${GH_TOKEN:-}" ] && GH_AUTH=(-H "Authorization: Bearer $GH_TOKEN")
+ASSET=$(curl -fsSL "${GH_AUTH[@]}" "https://api.github.com/repos/ophub/fnnas/releases/tags/${FNNAS_TAG}" \
   | python3 -c "import json,sys; rs=json.load(sys.stdin)['assets']; print(next(a['browser_download_url'] for a in rs if a['name'].endswith('.img.gz')))")
 echo "基底镜像: $ASSET"
 curl -fL --retry 3 "$ASSET" -o "$OUT/base.img.gz"
