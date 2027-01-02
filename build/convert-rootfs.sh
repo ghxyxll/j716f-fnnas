@@ -302,6 +302,58 @@ NUTUNIT
   sudo ln -sf /etc/systemd/system/j716f-battery-sync.service \
     /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-battery-sync.service
 fi
+
+# 用户目录权限守护 (参考 K40-fnOS k40-appcenter-permfix 模式):
+# fnOS 在主线内核上创建的用户目录是 0000 权限且无 trim ACL (其目录创建
+# 流程依赖私有内核 ACL 继承), 这里周期扫描 /vol1/1000, 给缺权限的目录
+# 补 owner ACL + u+rwx, 文件补 u+rw, 保证 POSIX 兜底路径可用。
+if [ ! -f /mnt/ext4/usr/local/bin/j716f-permfix ]; then
+  sudo tee /mnt/ext4/usr/local/bin/j716f-permfix >/dev/null <<'PERMFIX'
+#!/bin/sh
+# j716f: fnOS user dir permission guard
+UID2=1000
+BASE=/vol1/1000
+TRIMACL=/usr/trim/bin/trimacl
+scan() {
+  find "$BASE" -maxdepth 4 2>/dev/null | while IFS= read -r p; do
+    [ "$p" = "$BASE" ] && continue
+    m=$(stat -c %a "$p" 2>/dev/null) || continue
+    if [ -d "$p" ]; then
+      if [ "$m" -lt 300 ] 2>/dev/null; then
+        $TRIMACL -m a:u:$UID2:rwx:sfd "$p" >/dev/null 2>&1
+        chmod u+rwx "$p" 2>/dev/null
+        echo "$(date +%T) fixed dir $p (mode $m)"
+      fi
+    else
+      if [ "$m" -lt 400 ] 2>/dev/null; then
+        $TRIMACL -m a:u:$UID2:rw-:sfd "$p" >/dev/null 2>&1
+        chmod u+rw "$p" 2>/dev/null
+        echo "$(date +%T) fixed file $p (mode $m)"
+      fi
+    fi
+  done
+}
+while true; do scan; sleep 10; done
+PERMFIX
+  sudo chmod 755 /mnt/ext4/usr/local/bin/j716f-permfix
+  sudo tee /mnt/ext4/etc/systemd/system/j716f-permfix.service >/dev/null <<'PERMUNIT'
+[Unit]
+Description=j716f user dir permission guard
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/j716f-permfix
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+PERMUNIT
+  sudo mkdir -p /mnt/ext4/etc/systemd/system/multi-user.target.wants
+  sudo ln -sf /etc/systemd/system/j716f-permfix.service \
+    /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-permfix.service
+fi
 sudo umount /mnt/ext4
 sudo umount /mnt/btrfs
 rm -f rootfs-btrfs.img
