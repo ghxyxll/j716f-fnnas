@@ -55,7 +55,11 @@ jobs:
                      CONFIG_REGULATOR_QCOM_USB_VBUS=y CONFIG_TYPEC_MUX_FSA4480=y \
                      CONFIG_MEDIA_SUPPORT=y CONFIG_VIDEO_DEV=y CONFIG_VIDEO_QCOM_VENUS=y \
                      CONFIG_ZRAM=y CONFIG_QUOTA=y CONFIG_QFMT_V2=y \
-                     CONFIG_BT=y CONFIG_BT_HCIUART=y CONFIG_BT_QCA=y; do
+                     CONFIG_BT=y CONFIG_BT_HCIUART=y CONFIG_BT_QCA=y \
+                     CONFIG_NF_TABLES=y CONFIG_NFT_COMPAT=y CONFIG_NF_CONNTRACK=y \
+                     CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y CONFIG_NETFILTER_XT_MATCH_COMMENT=y \
+                     CONFIG_IP_NF_NAT=y CONFIG_IP_NF_FILTER=y CONFIG_BRIDGE=y \
+                     CONFIG_BRIDGE_NETFILTER=y CONFIG_VETH=y CONFIG_OVERLAY_FS=y; do
             grep -q "^${opt}$" .config || { echo "FAIL: $opt 未启用" >&2; exit 1; }
           done
 
