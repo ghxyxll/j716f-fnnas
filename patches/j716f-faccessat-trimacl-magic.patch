@@ -1,5 +1,3 @@
-diff --git a/fs/open.c b/fs/open.c
-index 6b1c14e..64b4578 100644
 --- a/fs/open.c
 +++ b/fs/open.c
 @@ -33,6 +33,8 @@
@@ -11,22 +9,39 @@ index 6b1c14e..64b4578 100644
  
  #include "internal.h"
  
-@@ -460,6 +462,193 @@ static const struct cred *access_override_creds(void)
+@@ -460,6 +462,341 @@
  	return override_creds(override_cred);
  }
  
 +/*
-+ * j716f: fnOS libtrimacl/libnperm borrow faccessat() with private magic
-+ * dirfds to query the trim ACL layer (the stock fnOS kernel implements
-+ * these inline inside faccessat).  Reverse-engineered protocol:
-+ *   -21582 is_support_trimacl(path, flags)     -> 0 if fs supports trim acl
-+ *   -21575 get_posix_mode(path, flags)         -> effective perm bits (rwx octal)
-+ *   -21576 get_acl({path,buf,size}, 0, flags)  -> raw system.trim_acl data into buf
-+ *   -21577 may_delete({path,flags,uid,..}, ..) -> perm bits of target
-+ *   -21579 get_perm({path,flags,uid,..}, ..)   -> perm bits for given uid
-+ * perm bits are standard rwx octal (R=4 W=2 X=1); zero means no permission.
-+ * For GETACL/DELCHK/GETPERM the pathname argument is a pointer to a
-+ * caller-stack parameter block instead of a string.
++ * j716f: fnOS private faccessat() protocol, reverse engineered from
++ * /usr/trim/lib/{libnperm,libtrimacl}.so on fnOS 1.2.1202 arm64 and
++ * cross-checked against the CharlesGool/fnOS-cust-kernel reconstruction
++ * of the stock kernel:
++ *
++ * libnperm passes one 32-byte request block via the filename argument:
++ *   struct { const char *path; u32 mode; u32 uid; u32 gid_count;
++ *            u32 pad; const gid_t *gids; }
++ *   -21586 access   faccessat(-21586, &req, mode_bit, flags)  0/-EACCES
++ *   -21577 may_del  faccessat(-21577, &req, 0, flags)         0/-EACCES
++ *   -21579 get_perm faccessat(-21579, &req, 0, flags)         rwx bits
++ *   uid == 0xffffffff (and gid_count == 0xffffffff) means "check the
++ *   calling process user"; otherwise an explicit subject uid/group list
++ *   is evaluated (caller must hold CAP_SYS_ADMIN, fnOS services are
++ *   root and always query on behalf of the web-facing uid).
++ *
++ * libtrimacl (path string based, verified working since v15):
++ *   -21582 is_support_trimacl(path, flags)              -> 0 if supported
++ *   -21575 get_posix_mode(path, flags)                  -> perm bits
++ *   -21576 get_acl({path,buf,size,fd,flags}, 0, flags)  -> raw ACL blob
++ *
++ * Permission model (stock kernel posixacl_access_permission_check_vol):
++ *   uid 0                          -> rwx everywhere
++ *   uid 712 (trim system/www-data) -> read (+x on dirs) on volumes
++ *   gid 1000 ("Administrators")    -> rwx on dirs, rw(+x bits) on files,
++ *                                     but only on /volN volume paths
++ *   everyone else                  -> system.trim_acl allow/deny entries,
++ *                                     falling back to POSIX mode bits
 + */
 +#define TRIMACL_MAGIC_SUPPORT	(-21582)
 +#define TRIMACL_MAGIC_GETMODE	(-21575)
@@ -37,10 +52,23 @@ index 6b1c14e..64b4578 100644
 +
 +struct j716f_trimacl_blk {
 +	const char __user *path;	/* +0  */
-+	u64 f1;				/* +8  GETACL: out buf  | PERM: flags(lo),uid(hi) */
-+	u64 f2;				/* +16 GETACL: out size | PERM: aux */
-+	u64 marker;			/* +24 libnperm only */
++	u64 f1;				/* +8  GETACL: out buf  */
++	u64 f2;				/* +16 GETACL: out size */
++	u64 marker;			/* +24 GETACL: low32 fd, high32 flags */
 +};
++
++struct j716f_nperm_req {
++	const char __user *path;	/* +0  */
++	u32 mode;			/* +8  requested mode bits */
++	u32 uid;			/* +12 subject uid, -1 = current */
++	u32 gid_count;			/* +16, -1 = current */
++	u32 pad;			/* +20 */
++	const gid_t __user *gids;	/* +24 */
++};
++
++#define J716F_TRIM_ADMIN_GID	1000	/* fnOS Administrators */
++#define J716F_TRIM_SYSTEM_UID	712	/* fnOS system/www-data user */
++#define J716F_NPERM_GIDS_MAX	64
 +
 +static int j716f_trimacl_dbg;
 +module_param(j716f_trimacl_dbg, int, 0644);
@@ -51,7 +79,8 @@ index 6b1c14e..64b4578 100644
 + * 0x00000006 = deny-user, uid 0xffffffff = everyone, tag 0x11 = owner.
 + * Falls back to plain posix mode bits when no ACE matches (or no ACL). */
 +static u32 j716f_trimacl_perm_bits(struct inode *inode, u32 uid,
-+				   struct dentry *dentry)
++				   struct dentry *dentry,
++				   u32 gid_count, const gid_t *gids)
 +{
 +	char *buf;
 +	int len;
@@ -96,71 +125,189 @@ index 6b1c14e..64b4578 100644
 +	/* no matching ACE: plain posix bits */
 +	{
 +		mode_t m = inode->i_mode;
++		u32 i;
 +
 +		if (uid_eq(make_kuid(&init_user_ns, uid), inode->i_uid))
 +			return (m >> 6) & 7;
++		if (gids) {
++			kgid_t igid = inode->i_gid;
++
++			for (i = 0; i < gid_count; i++)
++				if (gid_eq(make_kgid(&init_user_ns, gids[i]),
++					   igid))
++					return (m >> 3) & 7;
++		}
 +		return m & 7;
 +	}
++}
++
++/* Is any top-level ancestor directory named vol<N>?  Mirrors the stock
++ * kernel's __d_is_vol_path(): only the first component below "/" counts. */
++static bool j716f_is_vol_dentry(struct dentry *dentry)
++{
++	struct dentry *d[2] = { NULL, NULL };
++	struct dentry *p;
++	const char *name;
++	unsigned int seq;
++	bool ret = false;
++	size_t i;
++
++retry:
++	rcu_read_lock();
++	seq = read_seqbegin(&rename_lock);
++	for (p = dentry; !IS_ROOT(p); p = READ_ONCE(p->d_parent)) {
++		d[1] = d[0];
++		d[0] = p;
++	}
++	if (d[0]) {
++		name = d[0]->d_name.name;
++		if (!strncmp(name, "vol", 3) && name[3]) {
++			bool num = true;
++
++			for (i = 3; name[i]; i++)
++				if (name[i] < '0' || name[i] > '9')
++					num = false;
++			ret = num;
++		}
++	}
++	if (read_seqretry(&rename_lock, seq)) {
++		rcu_read_unlock();
++		ret = false;
++		goto retry;
++	}
++	rcu_read_unlock();
++	return ret;
++}
++
++/* Effective rwx bits for a subject uid on inode/dentry.  @gids is the
++ * explicit supplementary group list (NULL for the current user, whose
++ * groups live in the process credentials). */
++static u32 j716f_trim_bits_for(struct inode *inode, struct dentry *dentry,
++			       u32 uid, bool is_vol, u32 gid_count,
++			       const gid_t *gids)
++{
++	bool is_dir = S_ISDIR(inode->i_mode);
++	bool admin = false;
++	u32 i;
++
++	if (uid == 0)
++		return 7;
++
++	if (is_vol && uid == J716F_TRIM_SYSTEM_UID)
++		return is_dir ? 5 : 4;
++
++	for (i = 0; i < gid_count; i++)
++		if (gids[i] == J716F_TRIM_ADMIN_GID)
++			admin = true;
++	if (!gids && in_group_p(make_kgid(&init_user_ns,
++					  J716F_TRIM_ADMIN_GID)))
++		admin = true;
++
++	if (admin && is_vol) {
++		if (is_dir)
++			return 7;
++		return 6 | (inode->i_mode & 1);
++	}
++
++	return j716f_trimacl_perm_bits(inode, uid, dentry, gid_count, gids);
++}
++
++/* Copy the explicit supplementary group list into @out; returns count. */
++static u32 j716f_copy_gids(const struct j716f_nperm_req *req, gid_t *out)
++{
++	u32 n = req->gid_count;
++
++	if (!req->gids || !n || n == 0xffffffff)
++		return 0;
++	if (n > J716F_NPERM_GIDS_MAX)
++		n = J716F_NPERM_GIDS_MAX;
++	if (copy_from_user(out, req->gids, n * sizeof(gid_t)))
++		return 0;
++	return n;
 +}
 +
 +static int j716f_trimacl_access(int dfd, const char __user *filename,
 +				int mode, int flags)
 +{
++	struct j716f_nperm_req req;
 +	struct j716f_trimacl_blk blk;
 +	struct path path;
 +	struct inode *inode;
 +	const char __user *upath = filename;
 +	void *kbuf = NULL;
-+	u32 uid = from_kuid_munged(current_user_ns(), current_fsuid());
++	bool current_user = false, is_vol;
++	gid_t *gids_arr = NULL;
++	gid_t stack_gids[J716F_NPERM_GIDS_MAX];
++	u32 uid = 0, gid_count = 0;
 +	unsigned int lookup = LOOKUP_FOLLOW;
-+	int ret;
++	int ret = 0;
 +
-+	if (dfd == TRIMACL_MAGIC_GETACL || dfd == TRIMACL_MAGIC_DELCHK ||
++	if (dfd == TRIMACL_MAGIC_ACCESS || dfd == TRIMACL_MAGIC_DELCHK ||
 +	    dfd == TRIMACL_MAGIC_GETPERM) {
++		if (copy_from_user(&req, filename, sizeof(req)))
++			return -EFAULT;
++		upath = req.path;
++		current_user = (req.uid == 0xffffffff);
++		uid = current_user ?
++			from_kuid_munged(current_user_ns(),
++					current_fsuid()) : req.uid;
++		if (!current_user) {
++			if (!capable(CAP_SYS_ADMIN))
++				return -EPERM;
++			gid_count = j716f_copy_gids(&req, stack_gids);
++			if (req.gids && req.gid_count && req.gid_count != 0xffffffff &&
++			    !gid_count)
++				return -EFAULT;
++			gids_arr = stack_gids;
++		}
++	} else if (dfd == TRIMACL_MAGIC_GETACL) {
 +		if (copy_from_user(&blk, filename, sizeof(blk)))
 +			return -EFAULT;
 +		upath = blk.path;
-+		if (dfd != TRIMACL_MAGIC_GETACL) {
-+			u32 buid = (u32)(blk.f1 >> 32);
-+
-+			if (buid)
-+				uid = buid;
-+		}
++	} else {
++		uid = from_kuid_munged(current_user_ns(), current_fsuid());
 +	}
 +	if (flags & AT_SYMLINK_NOFOLLOW)
 +		lookup &= ~LOOKUP_FOLLOW;
++
++	if (!upath)
++		return -EINVAL;
 +
 +	ret = user_path_at(AT_FDCWD, upath, lookup, &path);
 +	if (ret)
 +		goto out_log;
 +	inode = d_backing_inode(path.dentry);
++	is_vol = j716f_is_vol_dentry(path.dentry);
 +
 +	switch (dfd) {
 +	case TRIMACL_MAGIC_SUPPORT:
-+		ret = inode->i_sb->s_magic == EXT4_SUPER_MAGIC ? 0 : -EOPNOTSUPP;
++		ret = (inode->i_sb->s_magic == EXT4_SUPER_MAGIC ||
++		       inode->i_sb->s_magic == FUSE_SUPER_MAGIC) ? 0 :
++			-EOPNOTSUPP;
 +		break;
 +	case TRIMACL_MAGIC_GETMODE:
-+	case TRIMACL_MAGIC_GETPERM:
-+	case TRIMACL_MAGIC_DELCHK:
-+		ret = j716f_trimacl_perm_bits(inode, uid, path.dentry);
++		ret = j716f_trimacl_perm_bits(inode, uid, path.dentry,
++					      gid_count, gids_arr);
 +		break;
-+	case TRIMACL_MAGIC_ACCESS: {
-+		u32 bits = j716f_trimacl_perm_bits(inode, uid, path.dentry);
++	case TRIMACL_MAGIC_GETPERM:
++		ret = j716f_trim_bits_for(inode, path.dentry, uid, is_vol,
++					  gid_count, gids_arr);
++		break;
++	case TRIMACL_MAGIC_DELCHK: {
++		struct dentry *parent = path.dentry->d_parent;
++		struct inode *pino = d_backing_inode(parent);
++		u32 bits;
 +
-+		/* fnOS services run as root; match standard access() semantics
-+		 * with CAP_DAC_OVERRIDE: R/W always granted, X needs any x bit
-+		 * (or a directory).  Non-root evaluates against trim ACL bits. */
-+		if (!uid) {
-+			if ((mode & S_IXUGO) && !S_ISDIR(inode->i_mode) &&
-+			    !(bits & 1))
-+				ret = -EACCES;
-+			else
-+				ret = 0;
-+			break;
-+		}
-+		ret = (mode & ~((int)bits | S_IXUGO)) ? -EACCES :
-+		      ((mode & S_IXUGO) && !(bits & 1) &&
-+		       !S_ISDIR(inode->i_mode)) ? -EACCES : 0;
++		bits = j716f_trim_bits_for(pino, parent, uid, is_vol,
++					   gid_count, gids_arr);
++		ret = ((bits & 3) == 3) ? 0 : -EACCES;
++		break;
++	}
++	case TRIMACL_MAGIC_ACCESS: {
++		u32 bits = j716f_trim_bits_for(inode, path.dentry, uid,
++					       is_vol, gid_count, gids_arr);
++
++		ret = ((mode & 7) & ~bits) ? -EACCES : 0;
 +		break;
 +	}
 +	case TRIMACL_MAGIC_GETACL: {
@@ -197,21 +344,21 @@ index 6b1c14e..64b4578 100644
 +	kvfree(kbuf);
 +out_log:
 +	if (j716f_trimacl_dbg)
-+		pr_info_ratelimited("j716f-trimacl: magic=%d uid=%u ret=%d\n",
-+				    dfd, uid, ret);
++		pr_info_ratelimited("j716f-trimacl: magic=%d uid=%u gc=%u ret=%d\n",
++				    dfd, uid, gid_count, ret);
 +	return ret;
 +}
-+
  static int do_faccessat(int dfd, const char __user *filename, int mode, int flags)
  {
  	struct path path;
-@@ -468,6 +657,12 @@ static int do_faccessat(int dfd, const char __user *filename, int mode, int flag
+@@ -468,6 +805,13 @@
  	unsigned int lookup_flags = LOOKUP_FOLLOW;
  	const struct cred *old_cred = NULL;
  
 +	/* j716f: intercept fnOS libtrimacl/libnperm private magic-dirfd API.
-+	 * -21586 (libnperm) passes a real pathname and standard access mode:
-+	 * ACL is evaluated and normal access() allow/deny is returned. */
++	 * libnperm (-21586/-21577/-21579) passes a 32-byte request block
++	 * {path, mode, uid, gid_count, pad, gids} and checks a subject uid;
++	 * libtrimacl (-21582/-21575/-21576) passes path strings. */
 +	if (dfd >= -21599 && dfd <= -21570)
 +		return j716f_trimacl_access(dfd, filename, mode, flags);
 +
