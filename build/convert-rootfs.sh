@@ -213,6 +213,27 @@ if [ -d "$FW/j716f" ]; then
   echo "rootfs 固件: $(sudo find /mnt/ext4/usr/lib/firmware/qcom /mnt/ext4/usr/lib/firmware/ath11k /mnt/ext4/usr/lib/firmware/qca -type f 2>/dev/null | wc -l) 个文件"
 fi
 
+# fnOS mdadm v4.6 (私有 fork) 的 --bitmap=lockless 写出私有格式 bitmap
+# (magic "bitm", version 0x02020206), 主线内核 md 无法识别 -> 数组重启后无法装配。
+# 包装 /usr/trim/bin/mdadm, 将 --bitmap=lockless 改为 --bitmap=internal (标准格式)。
+if [ ! -f /mnt/ext4/usr/trim/bin/mdadm.real ]; then
+  sudo cp -a /mnt/ext4/usr/trim/bin/mdadm /mnt/ext4/usr/trim/bin/mdadm.real
+  sudo tee /mnt/ext4/usr/trim/bin/mdadm >/dev/null <<'MDADMWRAP'
+#!/bin/sh
+# j716f: fnOS mdadm v4.6 的私有 lockless bitmap 格式主线内核不认, 换标准 internal
+args=""
+for a in "$@"; do
+  case "$a" in
+    --bitmap=lockless) a=--bitmap=internal ;;
+  esac
+  args="$args \"$a\""
+done
+echo "$(date +%T) mdadm-wrap:" $args >> /tmp/j716f-mdadm-wrapper.log
+eval "exec /usr/trim/bin/mdadm.real $args"
+MDADMWRAP
+  sudo chmod 755 /mnt/ext4/usr/trim/bin/mdadm
+fi
+
 # UPS 页转圈修复: nut-server 要求 ups.conf 至少定义一台 UPS, 否则 upsd 直接退出。
 # 把 bq27541 内置电池桥接为 NUT dummy-ups 设备, fnOS UPS 页可识别并可配低电量关机。
 if ! sudo grep -q "j716f-battery" /mnt/ext4/etc/nut/ups.conf 2>/dev/null; then
