@@ -172,7 +172,20 @@ if [ -d "$FW/j716f" ]; then
     sudo cp "$FW/upstream/qcom/sm8250/a650_zap.mbn" \
       /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn
   fi
-  echo "rootfs 固件: $(sudo find /mnt/ext4/usr/lib/firmware/qcom -type f | wc -l) 个文件"
+  if [ -d "$FW/upstream/ath11k" ]; then
+    sudo mkdir -p /mnt/ext4/usr/lib/firmware/ath11k
+    sudo cp -a "$FW/upstream/ath11k/." /mnt/ext4/usr/lib/firmware/ath11k/
+  fi
+  if [ -d "$FW/upstream/qca" ]; then
+    sudo mkdir -p /mnt/ext4/usr/lib/firmware/qca
+    sudo cp -a "$FW/upstream/qca/." /mnt/ext4/usr/lib/firmware/qca/
+  fi
+  if [ -s "$FW/upstream/regulatory.db" ]; then
+    sudo rm -f /mnt/ext4/usr/lib/firmware/regulatory.db /mnt/ext4/usr/lib/firmware/regulatory.db.p7s
+    sudo cp "$FW/upstream/regulatory.db" /mnt/ext4/usr/lib/firmware/regulatory.db
+    sudo cp "$FW/upstream/regulatory.db.p7s" /mnt/ext4/usr/lib/firmware/regulatory.db.p7s
+  fi
+  echo "rootfs 固件: $(sudo find /mnt/ext4/usr/lib/firmware/qcom /mnt/ext4/usr/lib/firmware/ath11k /mnt/ext4/usr/lib/firmware/qca -type f 2>/dev/null | wc -l) 个文件"
 fi
 sudo umount /mnt/ext4
 sudo umount /mnt/btrfs

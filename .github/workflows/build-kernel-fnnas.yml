@@ -54,7 +54,8 @@ jobs:
                      CONFIG_QCOM_Q6V5_PAS=y CONFIG_QCOM_PMIC_GLINK=y \
                      CONFIG_REGULATOR_QCOM_USB_VBUS=y CONFIG_TYPEC_MUX_FSA4480=y \
                      CONFIG_MEDIA_SUPPORT=y CONFIG_VIDEO_DEV=y CONFIG_VIDEO_QCOM_VENUS=y \
-                     CONFIG_ZRAM=y; do
+                     CONFIG_ZRAM=y CONFIG_QUOTA=y CONFIG_QFMT_V2=y \
+                     CONFIG_BT=y CONFIG_BT_HCIUART=y CONFIG_BT_QCA=y; do
             grep -q "^${opt}$" .config || { echo "FAIL: $opt 未启用" >&2; exit 1; }
           done
 

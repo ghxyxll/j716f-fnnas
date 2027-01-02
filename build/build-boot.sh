@@ -82,6 +82,24 @@ if [ -d "$FW_LOCAL/j716f" ]; then
       "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn"
     echo "zap: 回退 linux-firmware 通用 a650_zap.mbn"
   fi
+  # QCA6390 Wi-Fi 固件: ath11k 为内置 (=y), 在 rootfs 挂载前 probe (mhi),
+  # 固件必须随 initramfs 提供, 否则 amss.bin -2 -> "failed to power up mhi: -110"。
+  if [ -d "$FW_LOCAL/upstream/ath11k" ]; then
+    mkdir -p "$INITFS/lib/firmware/ath11k"
+    cp -a "$FW_LOCAL/upstream/ath11k/." "$INITFS/lib/firmware/ath11k/"
+  fi
+  # 蓝牙 QCA6390 (hci_qca 内置): 固件 qca/htbtfw20.tlv + qca/htnv20.bin
+  if [ -d "$FW_LOCAL/upstream/qca" ]; then
+    mkdir -p "$INITFS/lib/firmware/qca"
+    cp -a "$FW_LOCAL/upstream/qca/." "$INITFS/lib/firmware/qca/"
+  fi
+  # cfg80211 内置, late_initcall 就请求 regulatory.db (-2 → 无 5GHz 规则);
+  # rootfs 的 regulatory.db.p7s 是 Debian 签名, 与内核内置 upstream key 不匹配,
+  # 因此放 upstream db+p7s 到 initramfs (同名覆盖)
+  if [ -s "$FW_LOCAL/upstream/regulatory.db" ]; then
+    cp "$FW_LOCAL/upstream/regulatory.db" "$INITFS/lib/firmware/regulatory.db"
+    cp "$FW_LOCAL/upstream/regulatory.db.p7s" "$INITFS/lib/firmware/regulatory.db.p7s"
+  fi
   echo "initramfs 固件: $(find "$INITFS/lib/firmware" -type f | wc -l) 个文件"
 fi
 

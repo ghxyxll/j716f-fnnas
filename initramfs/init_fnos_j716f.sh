@@ -156,9 +156,19 @@ kmark "root-mounted"
 #    用 boot 构建指纹避免每次启动重复拷贝 30MB。
 BOOTID="$(cat /j716f-boot-id 2>/dev/null || true)"
 ROOTID="$(cat "$ROOT/etc/j716f-boot-id" 2>/dev/null || true)"
-if [ -n "$BOOTID" ] && [ "$BOOTID" != "$ROOTID" ] && [ -d /lib/firmware/qcom ]; then
-  mkdir -p "$ROOT/lib/firmware/qcom"
-  cp -a /lib/firmware/qcom/* "$ROOT/lib/firmware/qcom/" 2>/dev/null
+if [ -n "$BOOTID" ] && [ "$BOOTID" != "$ROOTID" ] && [ -d /lib/firmware ]; then
+  for d in qcom ath11k qca; do
+    if [ -d "/lib/firmware/$d" ]; then
+      mkdir -p "$ROOT/lib/firmware/$d"
+      cp -a "/lib/firmware/$d/." "$ROOT/lib/firmware/$d/" 2>/dev/null
+    fi
+  done
+  for f in regulatory.db regulatory.db.p7s; do
+    if [ -f "/lib/firmware/$f" ]; then
+      rm -f "$ROOT/lib/firmware/$f"
+      cp -f "/lib/firmware/$f" "$ROOT/lib/firmware/$f" 2>/dev/null
+    fi
+  done
   echo "$BOOTID" > "$ROOT/etc/j716f-boot-id" 2>/dev/null
   kmark "rootfs-fw-synced"
 fi
