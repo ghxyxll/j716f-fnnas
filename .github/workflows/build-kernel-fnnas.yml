@@ -44,7 +44,7 @@ jobs:
           # fnOS libtrimacl 权限检查依赖 O_PATH+fgetxattr, 7.x xattrat 化后 EBADF
           git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-xattr-opath-fdget_raw.patch"
           git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-xattr-opath-fdget_raw.patch"
-          grep -c "fdget_raw" kernel-src/fs/xattr.c
+          grep -c "fd_raw" kernel-src/fs/xattr.c
           # 必须提交, 否则 setlocalversion 检测到 dirty tree 给版本串追加 -dirty
           git -C kernel-src add -A
           git -C kernel-src -c user.email=ci@j716f -c user.name=ci commit -q -m "j716f: trim_acl xattr passthrough + xattr fdget_raw for O_PATH"
