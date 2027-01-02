@@ -38,7 +38,8 @@ jobs:
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           echo "--- 关键选项 ---"
           grep -E '^CONFIG_(BLK_DEV_MD|MD_RAID1|MD|BTRFS_FS|LOCALVERSION|MODVERSIONS)=' .config
-          for opt in CONFIG_BLK_DEV_MD=y CONFIG_MD_RAID1=y CONFIG_BTRFS_FS=y; do
+          for opt in CONFIG_BLK_DEV_MD=y CONFIG_MD_RAID1=y CONFIG_BTRFS_FS=y \
+                     CONFIG_TYPEC_QCOM_PMIC=y CONFIG_TYPEC_MUX_NB7VPQ904M=y CONFIG_TYPEC_DP_ALTMODE=y; do
             grep -q "^${opt}$" .config || { echo "FAIL: $opt 未启用" >&2; exit 1; }
           done
 
@@ -54,6 +55,7 @@ jobs:
           mkdir -p out
           cp kernel-src/arch/arm64/boot/Image out/Image
           cp kernel-src/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb out/sm8250-lenovo-j716f.dtb
+          cp kernel-src/.config out/kernel-fnnas.config
           bash build/build-boot.sh
 
       - name: 上传 boot 与配置
@@ -65,5 +67,5 @@ jobs:
             out/SHA256SUMS
             kernel-src/arch/arm64/boot/Image
             kernel-src/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dtb
-            kernel-src/.config
+            out/kernel-fnnas.config
             kernel-head.txt
