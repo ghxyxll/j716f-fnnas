@@ -169,14 +169,14 @@
 +	unsigned int seq;
 +	bool ret = false;
 +
-+	while (m->mnt_parent != &m->mnt) {
++	while (m->mnt_parent != m) {
 +		if (m->mnt_parent->mnt_parent == m->mnt_parent) {
 +			/* parent is the root mount: the mountpoint dentry
 +			 * name is the first logical path component */
 +			name = m->mnt_mountpoint->d_name.name;
 +			break;
 +		}
-+		m = real_mount(m->mnt_parent);
++		m = m->mnt_parent;
 +	}
 +	if (name)
 +		return j716f_vol_name_ok(name);
