@@ -37,8 +37,9 @@ jobs:
           scripts/kconfig/merge_config.sh -m -r .config "$GITHUB_WORKSPACE/build/fnnas-j716f.config"
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           echo "--- 关键选项 ---"
-          grep -E '^CONFIG_(BLK_DEV_MD|MD_RAID1|MD|BTRFS_FS|LOCALVERSION|MODVERSIONS)=' .config
+          grep -E '^CONFIG_(BLK_DEV_MD|MD_RAID1|MD_LLBITMAP|BLK_DEV_DM|DM_CRYPT|BTRFS_FS|LOCALVERSION|MODVERSIONS)=' .config
           for opt in CONFIG_BLK_DEV_MD=y CONFIG_MD_RAID1=y CONFIG_BTRFS_FS=y \
+                     CONFIG_MD_LLBITMAP=y CONFIG_BLK_DEV_DM=y CONFIG_DM_CRYPT=y \
                      CONFIG_TYPEC_QCOM_PMIC=y CONFIG_TYPEC_MUX_NB7VPQ904M=y CONFIG_TYPEC_DP_ALTMODE=y; do
             grep -q "^${opt}$" .config || { echo "FAIL: $opt 未启用" >&2; exit 1; }
           done
