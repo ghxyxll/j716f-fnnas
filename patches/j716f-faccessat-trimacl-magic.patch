@@ -1,5 +1,5 @@
 diff --git a/fs/open.c b/fs/open.c
-index 6b1c14e..cc10e92 100644
+index 6b1c14e..416b0ff 100644
 --- a/fs/open.c
 +++ b/fs/open.c
 @@ -33,6 +33,8 @@
@@ -11,7 +11,7 @@ index 6b1c14e..cc10e92 100644
  
  #include "internal.h"
  
-@@ -460,6 +462,173 @@ static const struct cred *access_override_creds(void)
+@@ -460,6 +462,183 @@ static const struct cred *access_override_creds(void)
  	return override_creds(override_cred);
  }
  
@@ -33,6 +33,7 @@ index 6b1c14e..cc10e92 100644
 +#define TRIMACL_MAGIC_GETACL	(-21576)
 +#define TRIMACL_MAGIC_DELCHK	(-21577)
 +#define TRIMACL_MAGIC_GETPERM	(-21579)
++#define TRIMACL_MAGIC_ACCESS	(-21586)
 +
 +struct j716f_trimacl_blk {
 +	const char __user *path;	/* +0  */
@@ -103,7 +104,7 @@ index 6b1c14e..cc10e92 100644
 +}
 +
 +static int j716f_trimacl_access(int dfd, const char __user *filename,
-+				int flags)
++				int mode, int flags)
 +{
 +	struct j716f_trimacl_blk blk;
 +	struct path path;
@@ -143,6 +144,15 @@ index 6b1c14e..cc10e92 100644
 +	case TRIMACL_MAGIC_DELCHK:
 +		ret = j716f_trimacl_perm_bits(inode, uid, path.dentry);
 +		break;
++	case TRIMACL_MAGIC_ACCESS: {
++		u32 bits = j716f_trimacl_perm_bits(inode, uid, path.dentry);
++
++		/* standard access() semantics evaluated against trim ACL bits */
++		ret = (mode & ~((int)bits | S_IXUGO)) ? -EACCES :
++		      ((mode & S_IXUGO) && !(bits & 1) &&
++		       !S_ISDIR(inode->i_mode)) ? -EACCES : 0;
++		break;
++	}
 +	case TRIMACL_MAGIC_GETACL: {
 +		int len;
 +
@@ -185,13 +195,15 @@ index 6b1c14e..cc10e92 100644
  static int do_faccessat(int dfd, const char __user *filename, int mode, int flags)
  {
  	struct path path;
-@@ -468,6 +637,10 @@ static int do_faccessat(int dfd, const char __user *filename, int mode, int flag
+@@ -468,6 +647,12 @@ static int do_faccessat(int dfd, const char __user *filename, int mode, int flag
  	unsigned int lookup_flags = LOOKUP_FOLLOW;
  	const struct cred *old_cred = NULL;
  
-+	/* j716f: intercept fnOS libtrimacl private magic-dirfd API */
-+	if (dfd >= -21582 && dfd <= -21575)
-+		return j716f_trimacl_access(dfd, filename, flags);
++	/* j716f: intercept fnOS libtrimacl/libnperm private magic-dirfd API.
++	 * -21586 (libnperm) passes a real pathname and standard access mode:
++	 * ACL is evaluated and normal access() allow/deny is returned. */
++	if (dfd >= -21599 && dfd <= -21570)
++		return j716f_trimacl_access(dfd, filename, mode, flags);
 +
  	if (mode & ~S_IRWXO)	/* where's F_OK, X_OK, W_OK, R_OK? */
  		return -EINVAL;
