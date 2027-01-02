@@ -233,7 +233,10 @@ cat > /sbin/j716f-telnet-shell <<'EOF'
 exec chroot /mnt/fnnas /bin/sh
 EOF
 chmod 755 /sbin/j716f-telnet-shell
-telnetd -p 23 -l /sbin/j716f-telnet-shell 2>/dev/null
+# 只绑 NCM 地址: 局域网/Wi-Fi 无法连 telnet, 仅 USB 线缆链路可作维护通道;
+# busybox 不支持 -b 时回退全局监听 (功能优先)
+telnetd -p 23 -b 169.254.1.1 -l /sbin/j716f-telnet-shell 2>/dev/null \
+  || telnetd -p 23 -l /sbin/j716f-telnet-shell 2>/dev/null
 kmark "telnetd-started"
 
 kmark "exec-init"
