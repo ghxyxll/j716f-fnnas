@@ -40,6 +40,10 @@ jobs:
           git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-ext4-trim-acl.patch"
           git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-ext4-trim-acl.patch"
           grep -c "trim_acl" kernel-src/fs/ext4/xattr.c
+          # 必须提交, 否则 setlocalversion 检测到 dirty tree 给版本串追加 -dirty
+          git -C kernel-src add -A
+          git -C kernel-src -c user.email=ci@j716f -c user.name=ci commit -q -m "j716f: ext4 system.trim_acl xattr passthrough"
+          git -C kernel-src status --porcelain | wc -l
 
       - name: 合并基线配置与 NAS 增量
         run: |
