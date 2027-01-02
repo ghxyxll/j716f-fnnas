@@ -77,6 +77,31 @@ for t in sleep.target suspend.target hibernate.target hybrid-sleep.target; do
   sudo ln -sf /dev/null "/mnt/ext4/etc/systemd/system/$t"
 done
 
+# mount 包装: 飞牛闭源流程用 `-o trimacl,prjquota` 挂 ext4 池, 主线内核 ext4 不认识
+# trimacl 选项导致 triminit 挂载 /vol2 失败 (fnOS Web 无法识别存储空间)。
+# 用脚本包装 /usr/bin/mount, 剥掉 trimacl 后透传其余参数; 原始二进制保留为 mount.real。
+if [ ! -f /mnt/ext4/usr/bin/mount.real ]; then
+  sudo cp -a /mnt/ext4/usr/bin/mount /mnt/ext4/usr/bin/mount.real
+  sudo tee /mnt/ext4/usr/bin/mount >/dev/null <<'EOF'
+#!/bin/sh
+# j716f: 主线内核 ext4 不支持 trimacl 选项, 剥掉后透传 (原二进制: /usr/bin/mount.real)
+LOG=/tmp/j716f-mount-wrapper.log
+args=""
+for a in "$@"; do
+  case "$a" in
+    *trimacl*)
+      a=$(printf "%s" "$a" | sed -e "s/trimacl,//g" -e "s/,trimacl//g" -e "s/trimacl//g")
+      echo "$(date +%T) strip: [$a]" >> $LOG
+      ;;
+  esac
+  args="$args \"$a\""
+done
+echo "$(date +%T) exec:" $args >> $LOG
+eval "exec /usr/bin/mount.real $args"
+EOF
+  sudo chmod 755 /mnt/ext4/usr/bin/mount
+fi
+
 # 隐藏高通 UFS 固件 LUN (sdb..sdf): fnOS resmon_service 通过 sysfs_devname_is_hidden 跳过
 # /sys/block/<dev>/hidden=1 的设备; 本内核该属性只读, 故用 SCSI device/delete 热移除固件 LUN,
 # 这样硬盘页只显示 sda (24GiB 系统 + 84GiB 存储空间), 不再出现 sde 的 60 个固件分区
