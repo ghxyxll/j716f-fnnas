@@ -10,7 +10,7 @@
  
  #include "internal.h"
  
-@@ -460,6 +463,361 @@
+@@ -460,6 +463,328 @@
  	return override_creds(override_cred);
  }
  
@@ -142,62 +142,29 @@
 +	}
 +}
 +
-+/* Is the first logical path component named vol<N>?  /volN is a mount
-+ * point, so the dentry parent chain stops at the volume's own mount
-+ * root and never sees the "volN" name; walk the vfsmount chain to the
-+ * outermost mount and check its mountpoint name instead.  Paths that
-+ * stay inside the root mount fall back to a plain dentry walk. */
-+static bool j716f_vol_name_ok(const char *name)
++/* Does the request path live on an fnOS volume?  fnOS volumes are
++ * always absolute /vol<N> paths; check the request string directly --
++ * dentry/mount walks can't see the volN mountpoint name on this
++ * kernel's reworked (nullfs-rooted) VFS. */
++static bool j716f_is_vol_path(const char __user *upath)
 +{
-+	size_t i;
-+	bool num = true;
++	char buf[32];
++	int n, i;
 +
-+	if (!name || strncmp(name, "vol", 3) || !name[3])
++	if (!upath)
 +		return false;
-+	for (i = 3; name[i]; i++)
-+		if (name[i] < '0' || name[i] > '9')
-+			num = false;
-+	return num;
-+}
-+
-+static bool j716f_is_vol_path(const struct path *path)
-+{
-+	struct mount *m = real_mount(path->mnt);
-+	struct dentry *d[2] = { NULL, NULL };
-+	struct dentry *p;
-+	const char *name = NULL;
-+	unsigned int seq;
-+	bool ret = false;
-+
-+	while (m->mnt_parent != m) {
-+		if (m->mnt_parent->mnt_parent == m->mnt_parent) {
-+			/* parent is the root mount: the mountpoint dentry
-+			 * name is the first logical path component */
-+			name = m->mnt_mountpoint->d_name.name;
-+			break;
-+		}
-+		m = m->mnt_parent;
++	n = strncpy_from_user(buf, upath, sizeof(buf));
++	if (n <= 0)
++		return false;
++	if (strncmp(buf, "/vol", 4))
++		return false;
++	for (i = 4; i < n && buf[i]; i++) {
++		if (buf[i] == '/')
++			return true;
++		if (buf[i] < '0' || buf[i] > '9')
++			return false;
 +	}
-+	if (name)
-+		return j716f_vol_name_ok(name);
-+
-+	/* path lives in the root mount itself */
-+retry:
-+	rcu_read_lock();
-+	seq = read_seqbegin(&rename_lock);
-+	for (p = path->dentry; !IS_ROOT(p); p = READ_ONCE(p->d_parent)) {
-+		d[1] = d[0];
-+		d[0] = p;
-+	}
-+	if (d[0] && j716f_vol_name_ok(d[0]->d_name.name))
-+		ret = true;
-+	if (read_seqretry(&rename_lock, seq)) {
-+		rcu_read_unlock();
-+		ret = false;
-+		goto retry;
-+	}
-+	rcu_read_unlock();
-+	return ret;
++	return true;	/* exactly "/vol<N>" (volume root) */
 +}
 +
 +/* Effective rwx bits for a subject uid on inode/dentry.  @gids is the
@@ -298,7 +265,7 @@
 +	if (ret)
 +		goto out_log;
 +	inode = d_backing_inode(path.dentry);
-+	is_vol = j716f_is_vol_path(&path);
++	is_vol = j716f_is_vol_path(upath);
 +
 +	switch (dfd) {
 +	case TRIMACL_MAGIC_SUPPORT:
@@ -372,7 +339,7 @@
  static int do_faccessat(int dfd, const char __user *filename, int mode, int flags)
  {
  	struct path path;
-@@ -468,6 +826,13 @@
+@@ -468,6 +793,13 @@
  	unsigned int lookup_flags = LOOKUP_FOLLOW;
  	const struct cred *old_cred = NULL;
  
