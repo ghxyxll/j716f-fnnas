@@ -62,6 +62,21 @@ fi
 sudo rm -f /mnt/ext4/etc/systemd/system/basic.target.wants/resize-rootfs.service
 sudo rm -f /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-expand-rootfs.service
 
+# 固化禁止自动挂起: 默认 s2idle 30s 一次 → USB gadget 断连; 只 mask 会让 logind 死循环刷屏
+sudo mkdir -p /mnt/ext4/etc/systemd/logind.conf.d /mnt/ext4/etc/systemd/system
+sudo tee /mnt/ext4/etc/systemd/logind.conf.d/99-j716f-no-suspend.conf >/dev/null <<'EOF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+IdleAction=ignore
+EOF
+for t in sleep.target suspend.target hibernate.target hybrid-sleep.target; do
+  sudo ln -sf /dev/null "/mnt/ext4/etc/systemd/system/$t"
+done
+
 # 隐藏高通 UFS 固件 LUN (sdb..sdf): fnOS resmon_service 通过 sysfs_devname_is_hidden 跳过
 # /sys/block/<dev>/hidden=1 的设备; 本内核该属性只读, 故用 SCSI device/delete 热移除固件 LUN,
 # 这样硬盘页只显示 sda (24GiB 系统 + 84GiB 存储空间), 不再出现 sde 的 60 个固件分区
@@ -149,8 +164,14 @@ if [ -d "$FW/j716f" ]; then
   sudo mkdir -p /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F
   sudo cp -a "$FW/upstream/qcom/." /mnt/ext4/usr/lib/firmware/qcom/
   sudo cp -a "$FW/j716f/." /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F/
-  sudo cp "$FW/upstream/qcom/sm8250/a650_zap.mbn" \
-    /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn
+  # 原厂板级签名 zap 优先 (linux-firmware 通用版在本机 SCM PAS init 报 -22)
+  if [ -s "$FW/j716f/a650_zap.mbn" ]; then
+    sudo cp "$FW/j716f/a650_zap.mbn" \
+      /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn
+  else
+    sudo cp "$FW/upstream/qcom/sm8250/a650_zap.mbn" \
+      /mnt/ext4/usr/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn
+  fi
   echo "rootfs 固件: $(sudo find /mnt/ext4/usr/lib/firmware/qcom -type f | wc -l) 个文件"
 fi
 sudo umount /mnt/ext4

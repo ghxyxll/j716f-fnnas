@@ -29,6 +29,11 @@ jobs:
             https://github.com/wanfanggreat/j716f-mainline-kernel.git kernel-src
           echo "kernel_head=$(git -C kernel-src rev-parse HEAD)" | tee kernel-head.txt
           head -6 kernel-src/Makefile
+          # 版本串固定 7.3.1-sm8250 (无 '+'): scripts/setlocalversion 在 HEAD 带匹配的
+          # annotated tag 时不追加 scm 后缀; 否则 dev 分支得到 7.3.1-sm8250+,
+          # rootfs 的 /lib/modules/7.3.1-sm8250 模块树全部无法加载 (v10 全体回归根因)。
+          git -C kernel-src -c user.email=ci@j716f -c user.name=ci tag -f -a v7.3.1 -m "ci build"
+          git -C kernel-src describe --tags --exact-match
 
       - name: 合并基线配置与 NAS 增量
         run: |
@@ -36,11 +41,20 @@ jobs:
           cd kernel-src
           scripts/kconfig/merge_config.sh -m -r .config "$GITHUB_WORKSPACE/build/fnnas-j716f.config"
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          KREL=$(make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- kernelrelease)
+          echo "kernelrelease=$KREL"
+          [ "$KREL" = "7.3.1-sm8250" ] || { echo "FAIL: kernelrelease=$KREL, 应为 7.3.1-sm8250 (不能带 +)" >&2; exit 1; }
           echo "--- 关键选项 ---"
           grep -E '^CONFIG_(BLK_DEV_MD|MD_RAID1|MD_LLBITMAP|BLK_DEV_DM|DM_CRYPT|BTRFS_FS|LOCALVERSION|MODVERSIONS)=' .config
           for opt in CONFIG_BLK_DEV_MD=y CONFIG_MD_RAID1=y CONFIG_BTRFS_FS=y \
                      CONFIG_MD_LLBITMAP=y CONFIG_BLK_DEV_DM=y CONFIG_DM_CRYPT=y \
-                     CONFIG_TYPEC_QCOM_PMIC=y CONFIG_TYPEC_MUX_NB7VPQ904M=y CONFIG_TYPEC_DP_ALTMODE=y; do
+                     CONFIG_TYPEC_QCOM_PMIC=y CONFIG_TYPEC_MUX_NB7VPQ904M=y CONFIG_TYPEC_DP_ALTMODE=y \
+                     CONFIG_PCI_PWRCTRL_PWRSEQ=y CONFIG_POWER_SEQUENCING_QCOM_WCN=y \
+                     CONFIG_ATH11K=y CONFIG_ATH11K_PCI=y CONFIG_MAC80211=y CONFIG_CFG80211=y \
+                     CONFIG_QCOM_Q6V5_PAS=y CONFIG_QCOM_PMIC_GLINK=y \
+                     CONFIG_REGULATOR_QCOM_USB_VBUS=y CONFIG_TYPEC_MUX_FSA4480=y \
+                     CONFIG_MEDIA_SUPPORT=y CONFIG_VIDEO_DEV=y CONFIG_VIDEO_QCOM_VENUS=y \
+                     CONFIG_ZRAM=y; do
             grep -q "^${opt}$" .config || { echo "FAIL: $opt 未启用" >&2; exit 1; }
           done
 

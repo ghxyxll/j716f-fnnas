@@ -150,6 +150,37 @@ done
 [ "$OK" = "1" ] || rescue "cannot mount root $FSTYPE ($ROOTDEV)"
 kmark "root-mounted"
 
+# ---- 固化到 rootfs 的运行期修复 (rootfs 不重刷也能生效) ----
+# 1) 固件: 把 initramfs 内的 QC 固件 (a650_sqe/gmu, 板级签名 zap, adsp/cdsp/slpi/venus)
+#    同步到 rootfs /lib/firmware/qcom。旧 rootfs 镜像缺这些, rootfs 阶段重试会报 -2;
+#    用 boot 构建指纹避免每次启动重复拷贝 30MB。
+BOOTID="$(cat /j716f-boot-id 2>/dev/null || true)"
+ROOTID="$(cat "$ROOT/etc/j716f-boot-id" 2>/dev/null || true)"
+if [ -n "$BOOTID" ] && [ "$BOOTID" != "$ROOTID" ] && [ -d /lib/firmware/qcom ]; then
+  mkdir -p "$ROOT/lib/firmware/qcom"
+  cp -a /lib/firmware/qcom/* "$ROOT/lib/firmware/qcom/" 2>/dev/null
+  echo "$BOOTID" > "$ROOT/etc/j716f-boot-id" 2>/dev/null
+  kmark "rootfs-fw-synced"
+fi
+
+# 2) 禁止自动挂起: 默认 s2idle 每 30s 触发一次, USB gadget 断连; 仅 mask 会让
+#    systemd-logind 陷入 Suspend/拒绝 死循环刷爆 auth.log, 所以同时固定 logind 配置
+mkdir -p "$ROOT/etc/systemd/logind.conf.d" 2>/dev/null
+cat > "$ROOT/etc/systemd/logind.conf.d/99-j716f-no-suspend.conf" <<'EOF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+IdleAction=ignore
+EOF
+mkdir -p "$ROOT/etc/systemd/system" 2>/dev/null
+for t in sleep.target suspend.target hibernate.target hybrid-sleep.target; do
+  ln -sf /dev/null "$ROOT/etc/systemd/system/$t" 2>/dev/null
+done
+kmark "rootfs-nosleep-fixed"
+
 [ -x "$ROOT/lib/systemd/systemd" ] || [ -L "$ROOT/sbin/init" ] || rescue "/sbin/init missing"
 kmark "fnos-root-ready"
 

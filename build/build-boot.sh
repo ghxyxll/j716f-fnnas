@@ -71,14 +71,25 @@ if [ -d "$FW_LOCAL/j716f" ]; then
   cp -a "$FW_LOCAL/upstream/qcom/." "$INITFS/lib/firmware/qcom/"
   cp -a "$FW_LOCAL/j716f/." "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F/"
   # DTB zap-shader 声明板级路径 qcom/sm8250/LENOVO/J716F/a650_zap.mbn
-  cp "$FW_LOCAL/upstream/qcom/sm8250/a650_zap.mbn" \
-    "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn"
+  # 原厂板级签名 zap (从原厂 super.img vendor 分区提取) 优先于 linux-firmware 通用版:
+  # 上游 a650_zap.mbn 在本机 SCM PAS init 返回 -EINVAL(-22), 必须用板级签名。
+  if [ -s "$FW_LOCAL/j716f/a650_zap.mbn" ]; then
+    cp "$FW_LOCAL/j716f/a650_zap.mbn" \
+      "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn"
+    echo "zap: 使用原厂板级签名 a650_zap.mbn"
+  else
+    cp "$FW_LOCAL/upstream/qcom/sm8250/a650_zap.mbn" \
+      "$INITFS/lib/firmware/qcom/sm8250/LENOVO/J716F/a650_zap.mbn"
+    echo "zap: 回退 linux-firmware 通用 a650_zap.mbn"
+  fi
   echo "initramfs 固件: $(find "$INITFS/lib/firmware" -type f | wc -l) 个文件"
 fi
 
 cp "$PWD/initramfs/init_fnos_j716f.sh" "$INITFS/init"
 sed -i 's/\r$//' "$INITFS/init"
 chmod 755 "$INITFS/init"
+# boot 构建指纹: 每次构建变化, init 用它判断是否需要把固件等同步进 rootfs
+date +%s > "$INITFS/j716f-boot-id"
 
 ( cd "$INITFS" && find . -print0 | cpio --null -o -H newc --owner=0:0 2>/dev/null | zstd -3 -T0 -q ) > "$OUT/initramfs.img"
 ls -lh "$OUT/initramfs.img"
