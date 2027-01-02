@@ -215,10 +215,14 @@ fi
 
 # fnOS mdadm v4.6 (私有 fork) 的 --bitmap=lockless 写出私有格式 bitmap
 # (magic "bitm", version 0x02020206), 主线内核 md 无法识别 -> 数组重启后无法装配。
-# 包装 /usr/trim/bin/mdadm, 将 --bitmap=lockless 改为 --bitmap=internal (标准格式)。
-if [ ! -f /mnt/ext4/usr/trim/bin/mdadm.real ]; then
-  sudo cp -a /mnt/ext4/usr/trim/bin/mdadm /mnt/ext4/usr/trim/bin/mdadm.real
-  sudo tee /mnt/ext4/usr/trim/bin/mdadm >/dev/null <<'MDADMWRAP'
+# 包装 mdadm, 将 --bitmap=lockless 改为 --bitmap=internal (标准格式)。
+# 注意: /usr/trim/bin/mdadm 是指向 /usr/sbin/mdadm 的 symlink, 必须解引用备份真身,
+# 并把包装装在真实路径上, exec 用绝对路径真身 (否则 symlink 透写覆盖真身 -> 无限递归)。
+if [ ! -f /mnt/ext4/usr/sbin/mdadm.real ]; then
+  REALBIN=$(sudo readlink -f /mnt/ext4/usr/trim/bin/mdadm)
+  sudo cp -aL "$REALBIN" /mnt/ext4/usr/sbin/mdadm.real
+  sudo chmod 755 /mnt/ext4/usr/sbin/mdadm.real
+  sudo tee "$REALBIN" >/dev/null <<'MDADMWRAP'
 #!/bin/sh
 # j716f: fnOS mdadm v4.6 的私有 lockless bitmap 格式主线内核不认, 换标准 internal
 args=""
@@ -229,9 +233,9 @@ for a in "$@"; do
   args="$args \"$a\""
 done
 echo "$(date +%T) mdadm-wrap:" $args >> /tmp/j716f-mdadm-wrapper.log
-eval "exec /usr/trim/bin/mdadm.real $args"
+eval "exec /usr/sbin/mdadm.real $args"
 MDADMWRAP
-  sudo chmod 755 /mnt/ext4/usr/trim/bin/mdadm
+  sudo chmod 755 "$REALBIN"
 fi
 
 # UPS 页转圈修复: nut-server 要求 ups.conf 至少定义一台 UPS, 否则 upsd 直接退出。
