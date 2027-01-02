@@ -10,7 +10,7 @@
  
  #include "internal.h"
  
-@@ -460,6 +463,328 @@
+@@ -460,6 +463,357 @@
  	return override_creds(override_cred);
  }
  
@@ -35,6 +35,11 @@
 + *   -21582 is_support_trimacl(path, flags)              -> 0 if supported
 + *   -21575 get_posix_mode(path, flags)                  -> perm bits
 + *   -21576 get_acl({path,buf,size,fd,flags}, 0, flags)  -> raw ACL blob
++ *   -21581 is_mountpoint(path, flags)                   -> intentionally
++ *          NOT implemented: we return -EBADF so user space treats every
++ *          path as "not a mountpoint", byte-compatible with the K40
++ *          kernel whose delete flow is verified working.  Returning 0
++ *          (v20) made is_mountpoint() always true and blocked deletes.
 + *
 + * Permission model (stock kernel posixacl_access_permission_check_vol):
 + *   uid 0                          -> rwx everywhere
@@ -71,7 +76,8 @@
 +#define J716F_TRIM_SYSTEM_UID	712	/* fnOS system/www-data user */
 +#define J716F_NPERM_GIDS_MAX	64
 +
-+static int j716f_trimacl_dbg;
++/* non-static: fs/namei.c j716f_fsop_trace hooks share this switch */
++int j716f_trimacl_dbg;
 +module_param(j716f_trimacl_dbg, int, 0644);
 +
 +/* Evaluate trim ACL (system.trim_acl) for uid, return rwx bits.
@@ -143,28 +149,33 @@
 +}
 +
 +/* Does the request path live on an fnOS volume?  fnOS volumes are
-+ * always absolute /vol<N> paths; check the request string directly --
++ * always "( /)vol<N>" paths; check the request string directly --
 + * dentry/mount walks can't see the volN mountpoint name on this
-+ * kernel's reworked (nullfs-rooted) VFS. */
++ * kernel's reworked (nullfs-rooted) VFS.  User space (libnfile
++ * is_vol_path) tolerates a missing leading '/', so we do too. */
 +static bool j716f_is_vol_path(const char __user *upath)
 +{
 +	char buf[32];
-+	int n, i;
++	int n, i, off;
 +
 +	if (!upath)
 +		return false;
 +	n = strncpy_from_user(buf, upath, sizeof(buf));
 +	if (n <= 0)
 +		return false;
-+	if (strncmp(buf, "/vol", 4))
++	if (!strncmp(buf, "/vol", 4))
++		off = 4;
++	else if (!strncmp(buf, "vol", 3))
++		off = 3;
++	else
 +		return false;
-+	for (i = 4; i < n && buf[i]; i++) {
++	for (i = off; i < n && buf[i]; i++) {
 +		if (buf[i] == '/')
 +			return true;
 +		if (buf[i] < '0' || buf[i] > '9')
 +			return false;
 +	}
-+	return true;	/* exactly "/vol<N>" (volume root) */
++	return true;	/* exactly "( /)vol<N>" (volume root) */
 +}
 +
 +/* Effective rwx bits for a subject uid on inode/dentry.  @gids is the
@@ -328,18 +339,36 @@
 +		break;
 +	}
 +	}
++	default:
++		/* Unimplemented magic (e.g. -21581 is_mountpoint):
++		 * mimic the K40 kernel, which lets the real faccessat run
++		 * and fail with EBADF on the bogus dirfd.  Returning 0
++		 * here made user-space is_mountpoint() always true and
++		 * broke the web file-manager delete flow. */
++		ret = -EBADF;
++		break;
++	}
 +	path_put(&path);
 +	kvfree(kbuf);
 +out_log:
-+	if (j716f_trimacl_dbg)
-+		pr_info_ratelimited("j716f-trimacl: magic=%d uid=%u gc=%u vol=%d ret=%d\n",
-+				    dfd, uid, gid_count, is_vol, ret);
++	if (j716f_trimacl_dbg) {
++		char pbuf[48];
++		int pn = upath ? strncpy_from_user(pbuf, upath,
++						   sizeof(pbuf) - 1) : -1;
++
++		if (pn >= 0)
++			pbuf[pn] = 0;
++		else
++			strcpy(pbuf, "?");
++		pr_info_ratelimited("j716f-trimacl: magic=%d uid=%u gc=%u vol=%d ret=%d path=%s\n",
++				    dfd, uid, gid_count, is_vol, ret, pbuf);
++	}
 +	return ret;
 +}
  static int do_faccessat(int dfd, const char __user *filename, int mode, int flags)
  {
  	struct path path;
-@@ -468,6 +793,13 @@
+@@ -468,6 +822,13 @@
  	unsigned int lookup_flags = LOOKUP_FOLLOW;
  	const struct cred *old_cred = NULL;
  

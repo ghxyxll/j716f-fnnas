@@ -1,0 +1,73 @@
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -5457,10 +5457,30 @@
+ 	return error;
+ }
+ 
++/* j716f: trace fnOS volume fs operations (mkdir/unlink/rmdir/rename)
++ * while j716f_trimacl_dbg (fs/open.c) is on, for diagnosing the web
++ * file-manager delete flow.  User space (libnfile) also passes relative
++ * "volN/..." paths, so match both spellings. */
++extern int j716f_trimacl_dbg;
++
++static void j716f_fsop_trace(const char *op, const char *name, int ret)
++{
++	if (j716f_trimacl_dbg && name &&
++	    (!strncmp(name, "/vol", 4) || !strncmp(name, "vol", 3)))
++		pr_info_ratelimited("j716f-fsop: %s path=%s ret=%d\n",
++				    op, name, ret);
++}
++
+ SYSCALL_DEFINE3(mkdirat, int, dfd, const char __user *, pathname, umode_t, mode)
+ {
+ 	CLASS(filename, name)(pathname);
+-	return filename_mkdirat(dfd, name, mode);
++	{
++		int error = filename_mkdirat(dfd, name, mode);
++
++		if (!IS_ERR(name))
++			j716f_fsop_trace("mkdir", name->name, error);
++		return error;
++	}
+ }
+ 
+ SYSCALL_DEFINE2(mkdir, const char __user *, pathname, umode_t, mode)
+@@ -5738,13 +5758,20 @@
+ 
+ SYSCALL_DEFINE3(unlinkat, int, dfd, const char __user *, pathname, int, flag)
+ {
++	int error;
++
+ 	if ((flag & ~AT_REMOVEDIR) != 0)
+ 		return -EINVAL;
+ 
+ 	CLASS(filename, name)(pathname);
+ 	if (flag & AT_REMOVEDIR)
+-		return filename_rmdir(dfd, name);
+-	return filename_unlinkat(dfd, name);
++		error = filename_rmdir(dfd, name);
++	else
++		error = filename_unlinkat(dfd, name);
++	if (!IS_ERR(name))
++		j716f_fsop_trace((flag & AT_REMOVEDIR) ? "rmdir" : "unlink",
++				name->name, error);
++	return error;
+ }
+ 
+ SYSCALL_DEFINE1(unlink, const char __user *, pathname)
+@@ -6351,7 +6378,14 @@
+ {
+ 	CLASS(filename, old)(oldname);
+ 	CLASS(filename, new)(newname);
+-	return filename_renameat2(olddfd, old, newdfd, new, flags);
++	{
++		int error = filename_renameat2(olddfd, old, newdfd, new,
++					       flags);
++
++		if (!IS_ERR(old))
++			j716f_fsop_trace("rename", old->name, error);
++		return error;
++	}
+ }
+ 
+ SYSCALL_DEFINE4(renameat, int, olddfd, const char __user *, oldname,

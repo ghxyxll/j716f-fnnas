@@ -50,13 +50,17 @@ jobs:
           git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-faccessat-trimacl-magic.patch"
           git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-faccessat-trimacl-magic.patch"
           grep -c "TRIMACL_MAGIC" kernel-src/fs/open.c
-          # dts 启用 TF 卡 (sdhc_2) + vreg_l9c_2p9 供电
-          git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-dts-sdhc2.patch"
-          git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-dts-sdhc2.patch"
-          grep -c "sdhc_2" kernel-src/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts
+          # j716f: /vol 路径 unlink/rmdir/mkdir/rename 跟踪钩子 (j716f_trimacl_dbg 控制)
+          git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-fsop-trace.patch"
+          git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-fsop-trace.patch"
+          grep -c "j716f_fsop_trace" kernel-src/fs/namei.c
+          # v21: 不再应用 j716f-dts-sdhc2.patch —— 移除 TF 卡 (sdhc_2) 支持,
+          # 上游 sm8250.dtsi 中 sdhc_2 默认 status="disabled", 不打补丁即关闭,
+          # 消除 mmc0 空转轮询刷屏 dmesg 的问题
+          git -C kernel-src grep -c 'status = "disabled"' -- arch/arm64/boot/dts/qcom/sm8250.dtsi | grep -q . && echo "sdhc_2 check ok"
           # 必须提交, 否则 setlocalversion 检测到 dirty tree 给版本串追加 -dirty
           git -C kernel-src add -A
-          git -C kernel-src -c user.email=ci@j716f -c user.name=ci commit -q -m "j716f: trim_acl xattr + fdget_raw + faccessat trimacl magic + sdhc_2 dts"
+          git -C kernel-src -c user.email=ci@j716f -c user.name=ci commit -q -m "j716f: trim_acl xattr + fdget_raw + faccessat trimacl magic v21 + fsop trace, drop sdhc_2"
           git -C kernel-src status --porcelain | wc -l
           # 补丁提交使 HEAD 移出 v7.3.1 tag -> describe --exact-match 失败, 版本串变 +;
           # 把 tag 重新指向补丁后的 HEAD
