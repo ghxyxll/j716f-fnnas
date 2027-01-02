@@ -1,0 +1,51 @@
+diff --git a/fs/ext4/xattr.c b/fs/ext4/xattr.c
+index 5c31074..5788bef 100644
+--- a/fs/ext4/xattr.c
++++ b/fs/ext4/xattr.c
+@@ -85,6 +85,38 @@ static __le32 ext4_xattr_hash_entry_signed(char *name, size_t name_len, __le32 *
+ 				    size_t value_count);
+ static void ext4_xattr_rehash(struct ext4_xattr_header *);
+ 
++/*
++ * fnOS (trim) 闭源服务经 libtrimacl 使用 "system.trim_acl" xattr 存私有 ACL。
++ * 主线 ext4 无该命名空间 handler, getxattr 返回 -EOPNOTSUPP, fnOS 判定无权限,
++ * 导致 Web 上传失败与 SMB/WebDAV/FTP 共享重建报 no permission。
++ * 透传到 USER 索引, 属性名按原样保存, 使 fnOS ACL 读写可用。
++ */
++static int
++ext4_xattr_trim_acl_get(const struct xattr_handler *handler,
++			struct dentry *unused, struct inode *inode,
++			const char *name, void *buffer, size_t size)
++{
++	return ext4_xattr_get(inode, EXT4_XATTR_INDEX_USER,
++			      "system.trim_acl", buffer, size);
++}
++
++static int
++ext4_xattr_trim_acl_set(const struct xattr_handler *handler,
++			struct mnt_idmap *idmap,
++			struct dentry *unused, struct inode *inode,
++			const char *name, const void *value,
++			size_t size, int flags)
++{
++	return ext4_xattr_set(inode, EXT4_XATTR_INDEX_USER,
++			      "system.trim_acl", value, size, flags);
++}
++
++static const struct xattr_handler ext4_xattr_trim_acl_handler = {
++	.name	= "system.trim_acl",
++	.get	= ext4_xattr_trim_acl_get,
++	.set	= ext4_xattr_trim_acl_set,
++};
++
+ static const struct xattr_handler * const ext4_xattr_handler_map[] = {
+ 	[EXT4_XATTR_INDEX_USER]		     = &ext4_xattr_user_handler,
+ #ifdef CONFIG_EXT4_FS_POSIX_ACL
+@@ -101,6 +133,7 @@ static const struct xattr_handler * const ext4_xattr_handler_map[] = {
+ const struct xattr_handler * const ext4_xattr_handlers[] = {
+ 	&ext4_xattr_user_handler,
+ 	&ext4_xattr_trusted_handler,
++	&ext4_xattr_trim_acl_handler,
+ #ifdef CONFIG_EXT4_FS_SECURITY
+ 	&ext4_xattr_security_handler,
+ #endif
