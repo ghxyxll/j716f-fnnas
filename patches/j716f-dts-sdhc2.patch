@@ -1,0 +1,17 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts b/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts
+index c29a4b7..89d394f 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts
+@@ -1694,3 +1694,12 @@
+ 		};
+ 	};
+ };
++
++/* j716f: TF 卡槽 (microSD on sdhc_2), 无机械卡检测脚, 用轮询 */
++&sdhc_2 {
++	status = "okay";
++	vmmc-supply = <&vreg_l9c_2p9>;
++	vqmmc-supply = <&vreg_l9c_2p9>;
++	broken-cd;
++	max-frequency = <100000000>;
++};

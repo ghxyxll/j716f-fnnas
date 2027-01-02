@@ -45,9 +45,18 @@ jobs:
           git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-xattr-opath-fdget_raw.patch"
           git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-xattr-opath-fdget_raw.patch"
           grep -c "fd_raw" kernel-src/fs/xattr.c
+          # fnOS libtrimacl/libnperm 借 faccessat 魔数 dirfd (-21575..-21582) 查 trim ACL,
+          # 在 fs/open.c 复刻协议 (is_support/get_posix_mode/get_acl/may_delete/get_perm)
+          git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-faccessat-trimacl-magic.patch"
+          git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-faccessat-trimacl-magic.patch"
+          grep -c "TRIMACL_MAGIC" kernel-src/fs/open.c
+          # dts 启用 TF 卡 (sdhc_2) + vreg_l9c_2p9 供电
+          git -C kernel-src apply --check "$GITHUB_WORKSPACE/patches/j716f-dts-sdhc2.patch"
+          git -C kernel-src apply "$GITHUB_WORKSPACE/patches/j716f-dts-sdhc2.patch"
+          grep -c "sdhc_2" kernel-src/arch/arm64/boot/dts/qcom/sm8250-lenovo-j716f.dts
           # 必须提交, 否则 setlocalversion 检测到 dirty tree 给版本串追加 -dirty
           git -C kernel-src add -A
-          git -C kernel-src -c user.email=ci@j716f -c user.name=ci commit -q -m "j716f: trim_acl xattr passthrough + xattr fdget_raw for O_PATH"
+          git -C kernel-src -c user.email=ci@j716f -c user.name=ci commit -q -m "j716f: trim_acl xattr + fdget_raw + faccessat trimacl magic + sdhc_2 dts"
           git -C kernel-src status --porcelain | wc -l
           # 补丁提交使 HEAD 移出 v7.3.1 tag -> describe --exact-match 失败, 版本串变 +;
           # 把 tag 重新指向补丁后的 HEAD
@@ -77,8 +86,10 @@ jobs:
                      CONFIG_BT=y CONFIG_BT_HCIUART=y CONFIG_BT_QCA=y \
                      CONFIG_NF_TABLES=y CONFIG_NFT_COMPAT=y CONFIG_NF_CONNTRACK=y \
                      CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y CONFIG_NETFILTER_XT_MATCH_COMMENT=y \
-                     CONFIG_IP_NF_NAT=y CONFIG_IP_NF_FILTER=y CONFIG_BRIDGE=y \
-                     CONFIG_BRIDGE_NETFILTER=y CONFIG_VETH=y CONFIG_OVERLAY_FS=y; do
+                     CONFIG_IP_NF_NAT=y CONFIG_IP_NF_FILTER=y                      CONFIG_BRIDGE=y \
+                     CONFIG_BRIDGE_NETFILTER=y CONFIG_VETH=y CONFIG_OVERLAY_FS=y \
+                     CONFIG_MMC=y CONFIG_MMC_BLOCK=y CONFIG_MMC_SDHCI=y \
+                     CONFIG_MMC_SDHCI_MSM=y; do
             grep -q "^${opt}$" .config || { echo "FAIL: $opt 未启用" >&2; exit 1; }
           done
 
