@@ -44,6 +44,10 @@ jobs:
           git -C kernel-src add -A
           git -C kernel-src -c user.email=ci@j716f -c user.name=ci commit -q -m "j716f: ext4 system.trim_acl xattr passthrough"
           git -C kernel-src status --porcelain | wc -l
+          # 补丁提交使 HEAD 移出 v7.3.1 tag -> describe --exact-match 失败, 版本串变 +;
+          # 把 tag 重新指向补丁后的 HEAD
+          git -C kernel-src -c user.email=ci@j716f -c user.name=ci tag -f -a v7.3.1 -m "ci build"
+          git -C kernel-src describe --tags --exact-match
 
       - name: 合并基线配置与 NAS 增量
         run: |
