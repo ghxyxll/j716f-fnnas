@@ -212,6 +212,71 @@ if [ -d "$FW/j716f" ]; then
   fi
   echo "rootfs 固件: $(sudo find /mnt/ext4/usr/lib/firmware/qcom /mnt/ext4/usr/lib/firmware/ath11k /mnt/ext4/usr/lib/firmware/qca -type f 2>/dev/null | wc -l) 个文件"
 fi
+
+# UPS 页转圈修复: nut-server 要求 ups.conf 至少定义一台 UPS, 否则 upsd 直接退出。
+# 把 bq27541 内置电池桥接为 NUT dummy-ups 设备, fnOS UPS 页可识别并可配低电量关机。
+if ! sudo grep -q "j716f-battery" /mnt/ext4/etc/nut/ups.conf 2>/dev/null; then
+  sudo tee -a /mnt/ext4/etc/nut/ups.conf >/dev/null <<'NUTCONF'
+
+[j716f-battery]
+	driver = dummy-ups
+	port = /etc/nut/j716f-battery.dummy
+	desc = "PadPro 2021 internal battery (bq27541)"
+NUTCONF
+  sudo tee /mnt/ext4/etc/nut/j716f-battery.dummy >/dev/null <<'NUTDUMMY'
+ups.status: OL
+battery.charge: 100
+battery.voltage: 4.2
+battery.runtime: 3600
+ups.model: bq27541 internal battery
+ups.mfr: Lenovo
+NUTDUMMY
+  sudo tee /mnt/ext4/usr/local/bin/j716f-battery-sync.sh >/dev/null <<'NUTSYNC'
+#!/bin/sh
+# 把 bq27541 内置电池桥接为 NUT dummy-ups, 供 fnOS UPS 页面与自动关机使用
+DUMMY=/etc/nut/j716f-battery.dummy
+PS=/sys/class/power_supply/bq27541-0
+while :; do
+  cap=$(cat $PS/capacity 2>/dev/null || echo 100)
+  st=$(cat $PS/status 2>/dev/null || echo Full)
+  case "$st" in
+    Charging)  o=OL CHRG ;;
+    Full)      o=OL ;;
+    Discharging)
+      if [ "$cap" -le 10 ]; then o="DISCHRG LB CB"; elif [ "$cap" -le 20 ]; then o="DISCHRG LB"; else o=DISCHRG; fi ;;
+    *) o=OL ;;
+  esac
+  volt=$(cat $PS/voltage_now 2>/dev/null)
+  v=$(echo "scale=2; ${volt:-0}/1000000" | bc 2>/dev/null || echo 0)
+  cat > "$DUMMY" <<EOT
+ups.status: $o
+battery.charge: $cap
+battery.voltage: $v
+battery.runtime: 3600
+ups.model: bq27541 internal battery
+ups.mfr: Lenovo
+EOT
+  sleep 10
+done
+NUTSYNC
+  sudo chmod 755 /mnt/ext4/usr/local/bin/j716f-battery-sync.sh
+  sudo tee /mnt/ext4/etc/systemd/system/j716f-battery-sync.service >/dev/null <<'NUTUNIT'
+[Unit]
+Description=J716F battery to NUT dummy-ups bridge
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/j716f-battery-sync.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+NUTUNIT
+  sudo mkdir -p /mnt/ext4/etc/systemd/system/multi-user.target.wants
+  sudo ln -sf /etc/systemd/system/j716f-battery-sync.service \
+    /mnt/ext4/etc/systemd/system/multi-user.target.wants/j716f-battery-sync.service
+fi
 sudo umount /mnt/ext4
 sudo umount /mnt/btrfs
 rm -f rootfs-btrfs.img
